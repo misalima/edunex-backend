@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -26,6 +27,7 @@ type LessonPlanService struct {
 	enqueuer       secondary.AnalysisJobEnqueuer
 	jobLoader      secondary.AnalysisJobLoader
 	analysisLoader secondary.LessonPlanAnalysisLoader
+	userLoader     secondary.UserLoader
 }
 
 var _ primary.LessonPlanManager = (*LessonPlanService)(nil)
@@ -36,6 +38,7 @@ func NewLessonPlanService(
 	enqueuer secondary.AnalysisJobEnqueuer,
 	jobLoader secondary.AnalysisJobLoader,
 	analysisLoader secondary.LessonPlanAnalysisLoader,
+	userLoader secondary.UserLoader,
 ) *LessonPlanService {
 	return &LessonPlanService{
 		repo:           repo,
@@ -43,7 +46,39 @@ func NewLessonPlanService(
 		enqueuer:       enqueuer,
 		jobLoader:      jobLoader,
 		analysisLoader: analysisLoader,
+		userLoader:     userLoader,
 	}
+}
+
+func (s *LessonPlanService) isAdmin(ctx context.Context, callerID uuid.UUID) (bool, error) {
+	if s.userLoader == nil || callerID == uuid.Nil {
+		return false, nil
+	}
+	user, err := s.userLoader.GetUserByID(ctx, callerID)
+	if err != nil {
+		if errors.Is(err, domain_errors.ErrNotFound) || errors.Is(err, domain_errors.ErrUserNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return user != nil && user.IsAdmin(), nil
+}
+
+func (s *LessonPlanService) allow(ctx context.Context, callerID, ownerID uuid.UUID) error {
+	if callerID == uuid.Nil {
+		return domain_errors.NewUnauthorizedMsg("unauthorized")
+	}
+	if callerID == ownerID {
+		return nil
+	}
+	admin, err := s.isAdmin(ctx, callerID)
+	if err != nil {
+		return err
+	}
+	if admin {
+		return nil
+	}
+	return domain_errors.NewForbiddenMsg("access denied")
 }
 
 func (s *LessonPlanService) CreateLessonPlan(ctx context.Context, lp *domain.LessonPlan, reader io.Reader, filename, contentType string) (*domain.LessonPlan, error) {
@@ -121,13 +156,16 @@ func (s *LessonPlanService) CreateLessonPlan(ctx context.Context, lp *domain.Les
 	return createdLP, nil
 }
 
-func (s *LessonPlanService) GetLessonPlanWithSignedURL(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, string, error) {
+func (s *LessonPlanService) GetLessonPlanWithSignedURL(ctx context.Context, callerID, id uuid.UUID) (*domain.LessonPlan, string, error) {
 	lp, err := s.repo.GetLessonPlanByID(ctx, id)
 	if err != nil {
 		return nil, "", err
 	}
 	if lp == nil {
 		return nil, "", domain_errors.NewNotFoundMsg("lesson plan not found")
+	}
+	if err := s.allow(ctx, callerID, lp.UserID); err != nil {
+		return nil, "", err
 	}
 
 	signedURL, err := s.storage.SignURL(ctx, lp.FilePath, DefaultLinkExpiration)
@@ -139,8 +177,19 @@ func (s *LessonPlanService) GetLessonPlanWithSignedURL(ctx context.Context, id u
 	return lp, signedURL, nil
 }
 
-func (s *LessonPlanService) ListLessonPlansWithSignedURLs(ctx context.Context, userID uuid.UUID, params domain.PaginationParams) ([]*domain.LessonPlan, map[string]string, int64, error) {
-	lps, total, err := s.repo.ListLessonPlans(ctx, userID, params)
+func (s *LessonPlanService) ListLessonPlansWithSignedURLs(ctx context.Context, callerID uuid.UUID, params domain.PaginationParams) ([]*domain.LessonPlan, map[string]string, int64, error) {
+	if callerID == uuid.Nil {
+		return nil, nil, 0, domain_errors.NewUnauthorizedMsg("unauthorized")
+	}
+	filter := callerID
+	admin, err := s.isAdmin(ctx, callerID)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if admin {
+		filter = uuid.Nil
+	}
+	lps, total, err := s.repo.ListLessonPlans(ctx, filter, params)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -200,7 +249,7 @@ func (s *LessonPlanService) DeleteLessonPlan(ctx context.Context, userID uuid.UU
 	return nil
 }
 
-func (s *LessonPlanService) GetAnalysisStatus(ctx context.Context, lessonPlanID uuid.UUID) (*domain.LessonPlanAnalysisStatus, error) {
+func (s *LessonPlanService) GetAnalysisStatus(ctx context.Context, callerID, lessonPlanID uuid.UUID) (*domain.LessonPlanAnalysisStatus, error) {
 	if lessonPlanID == uuid.Nil {
 		return nil, domain_errors.NewBadRequestMsg("lesson_plan_id is required")
 	}
@@ -211,6 +260,9 @@ func (s *LessonPlanService) GetAnalysisStatus(ctx context.Context, lessonPlanID 
 	}
 	if lp == nil {
 		return nil, domain_errors.NewNotFoundMsg("lesson plan not found")
+	}
+	if err := s.allow(ctx, callerID, lp.UserID); err != nil {
+		return nil, err
 	}
 
 	job, err := s.jobLoader.GetJobByLessonPlanID(ctx, lessonPlanID)
@@ -238,4 +290,30 @@ func (s *LessonPlanService) GetAnalysisStatus(ctx context.Context, lessonPlanID 
 	}
 
 	return resp, nil
+}
+
+func (s *LessonPlanService) RequestAnalysis(ctx context.Context, callerID, lessonPlanID uuid.UUID) (uuid.UUID, error) {
+	if lessonPlanID == uuid.Nil {
+		return uuid.Nil, domain_errors.NewBadRequestMsg("lesson_plan_id is required")
+	}
+
+	lp, err := s.repo.GetLessonPlanByID(ctx, lessonPlanID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if lp == nil {
+		return uuid.Nil, domain_errors.NewNotFoundMsg("lesson plan not found")
+	}
+	if err := s.allow(ctx, callerID, lp.UserID); err != nil {
+		return uuid.Nil, err
+	}
+	if s.enqueuer == nil {
+		return uuid.Nil, domain_errors.NewUnexpectedMsg("analysis queue is not configured")
+	}
+
+	jobID, err := s.enqueuer.Enqueue(ctx, lessonPlanID)
+	if err != nil {
+		return uuid.Nil, domain_errors.WrapUnexpectedMsg(err, "failed to enqueue analysis job")
+	}
+	return jobID, nil
 }

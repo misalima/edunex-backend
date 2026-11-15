@@ -72,19 +72,21 @@ func (r *LessonPlanRepository) ListLessonPlans(ctx context.Context, userID uuid.
 		zap.Int("offset", params.Offset),
 	)
 
+	countQuery := r.db.WithContext(ctx).Model(&models.LessonPlanModel{})
+	if userID != uuid.Nil {
+		countQuery = countQuery.Where("user_id = ?", userID)
+	}
 	var total int64
-	if err := r.db.WithContext(ctx).
-		Model(&models.LessonPlanModel{}).
-		Where("user_id = ?", userID).
-		Count(&total).Error; err != nil {
+	if err := countQuery.Count(&total).Error; err != nil {
 		logger.Log.Error("failed to count lesson plans", zap.Error(err), zap.String("user_id", userID.String()))
 		return nil, 0, domain_errors.WrapUnexpectedMsg(err, "failed to count lesson plans")
 	}
 
 	var dbModels []models.LessonPlanModel
-	query := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		Order("created_at desc")
+	query := r.db.WithContext(ctx).Order("created_at desc")
+	if userID != uuid.Nil {
+		query = query.Where("user_id = ?", userID)
+	}
 
 	if params.Limit > 0 {
 		query = query.Limit(params.Limit)

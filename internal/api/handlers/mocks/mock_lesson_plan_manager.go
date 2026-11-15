@@ -12,7 +12,10 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	uuid "github.com/google/uuid"
 	domain "github.com/misalima/edunex-backend/internal/core/domain"
+	primary "github.com/misalima/edunex-backend/internal/core/interfaces/primary"
 )
+
+var _ primary.LessonPlanManager = (*MockLessonPlanManager)(nil)
 
 // MockLessonPlanManager is a mock of LessonPlanManager interface.
 type MockLessonPlanManager struct {
@@ -66,25 +69,10 @@ func (mr *MockLessonPlanManagerMockRecorder) DeleteLessonPlan(ctx, userID, lesso
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteLessonPlan", reflect.TypeOf((*MockLessonPlanManager)(nil).DeleteLessonPlan), ctx, userID, lessonPlanID)
 }
 
-// GetAnalysisStatus mocks base method.
-func (m *MockLessonPlanManager) GetAnalysisStatus(ctx context.Context, lessonPlanID uuid.UUID) (*domain.LessonPlanAnalysisStatus, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetAnalysisStatus", ctx, lessonPlanID)
-	ret0, _ := ret[0].(*domain.LessonPlanAnalysisStatus)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetAnalysisStatus indicates an expected call of GetAnalysisStatus.
-func (mr *MockLessonPlanManagerMockRecorder) GetAnalysisStatus(ctx, lessonPlanID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAnalysisStatus", reflect.TypeOf((*MockLessonPlanManager)(nil).GetAnalysisStatus), ctx, lessonPlanID)
-}
-
 // GetLessonPlanWithSignedURL mocks base method.
-func (m *MockLessonPlanManager) GetLessonPlanWithSignedURL(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, string, error) {
+func (m *MockLessonPlanManager) GetLessonPlanWithSignedURL(ctx context.Context, callerID, id uuid.UUID) (*domain.LessonPlan, string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetLessonPlanWithSignedURL", ctx, id)
+	ret := m.ctrl.Call(m, "GetLessonPlanWithSignedURL", ctx, callerID, id)
 	ret0, _ := ret[0].(*domain.LessonPlan)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
@@ -92,15 +80,30 @@ func (m *MockLessonPlanManager) GetLessonPlanWithSignedURL(ctx context.Context, 
 }
 
 // GetLessonPlanWithSignedURL indicates an expected call of GetLessonPlanWithSignedURL.
-func (mr *MockLessonPlanManagerMockRecorder) GetLessonPlanWithSignedURL(ctx, id interface{}) *gomock.Call {
+func (mr *MockLessonPlanManagerMockRecorder) GetLessonPlanWithSignedURL(ctx, callerID, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLessonPlanWithSignedURL", reflect.TypeOf((*MockLessonPlanManager)(nil).GetLessonPlanWithSignedURL), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLessonPlanWithSignedURL", reflect.TypeOf((*MockLessonPlanManager)(nil).GetLessonPlanWithSignedURL), ctx, callerID, id)
+}
+
+// GetAnalysisStatus mocks base method.
+func (m *MockLessonPlanManager) GetAnalysisStatus(ctx context.Context, callerID, lessonPlanID uuid.UUID) (*domain.LessonPlanAnalysisStatus, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAnalysisStatus", ctx, callerID, lessonPlanID)
+	ret0, _ := ret[0].(*domain.LessonPlanAnalysisStatus)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAnalysisStatus indicates an expected call of GetAnalysisStatus.
+func (mr *MockLessonPlanManagerMockRecorder) GetAnalysisStatus(ctx, callerID, lessonPlanID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAnalysisStatus", reflect.TypeOf((*MockLessonPlanManager)(nil).GetAnalysisStatus), ctx, callerID, lessonPlanID)
 }
 
 // ListLessonPlansWithSignedURLs mocks base method.
-func (m *MockLessonPlanManager) ListLessonPlansWithSignedURLs(ctx context.Context, userID uuid.UUID, params domain.PaginationParams) ([]*domain.LessonPlan, map[string]string, int64, error) {
+func (m *MockLessonPlanManager) ListLessonPlansWithSignedURLs(ctx context.Context, callerID uuid.UUID, params domain.PaginationParams) ([]*domain.LessonPlan, map[string]string, int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListLessonPlansWithSignedURLs", ctx, userID, params)
+	ret := m.ctrl.Call(m, "ListLessonPlansWithSignedURLs", ctx, callerID, params)
 	ret0, _ := ret[0].([]*domain.LessonPlan)
 	ret1, _ := ret[1].(map[string]string)
 	ret2, _ := ret[2].(int64)
@@ -109,7 +112,22 @@ func (m *MockLessonPlanManager) ListLessonPlansWithSignedURLs(ctx context.Contex
 }
 
 // ListLessonPlansWithSignedURLs indicates an expected call of ListLessonPlansWithSignedURLs.
-func (mr *MockLessonPlanManagerMockRecorder) ListLessonPlansWithSignedURLs(ctx, userID, params interface{}) *gomock.Call {
+func (mr *MockLessonPlanManagerMockRecorder) ListLessonPlansWithSignedURLs(ctx, callerID, params interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLessonPlansWithSignedURLs", reflect.TypeOf((*MockLessonPlanManager)(nil).ListLessonPlansWithSignedURLs), ctx, userID, params)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLessonPlansWithSignedURLs", reflect.TypeOf((*MockLessonPlanManager)(nil).ListLessonPlansWithSignedURLs), ctx, callerID, params)
+}
+
+// RequestAnalysis mocks base method.
+func (m *MockLessonPlanManager) RequestAnalysis(ctx context.Context, callerID, lessonPlanID uuid.UUID) (uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RequestAnalysis", ctx, callerID, lessonPlanID)
+	ret0, _ := ret[0].(uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RequestAnalysis indicates an expected call of RequestAnalysis.
+func (mr *MockLessonPlanManagerMockRecorder) RequestAnalysis(ctx, callerID, lessonPlanID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RequestAnalysis", reflect.TypeOf((*MockLessonPlanManager)(nil).RequestAnalysis), ctx, callerID, lessonPlanID)
 }

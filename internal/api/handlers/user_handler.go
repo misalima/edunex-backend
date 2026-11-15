@@ -10,6 +10,7 @@ import (
 	"github.com/misalima/edunex-backend/internal/api/handlers/dto/request"
 	"github.com/misalima/edunex-backend/internal/api/handlers/dto/response"
 	"github.com/misalima/edunex-backend/internal/core/domain"
+	"github.com/misalima/edunex-backend/internal/core/domain_errors"
 	"github.com/misalima/edunex-backend/internal/core/interfaces/primary"
 )
 
@@ -23,7 +24,7 @@ func NewUserHandler(svc primary.UserManager) *UserHandler {
 
 // ListUsers godoc
 // @Summary List users
-// @Description Returns the list of registered users.
+// @Description Returns every user for an admin. Other callers receive only their own profile.
 // @Tags Users
 // @Produce json
 // @Security BearerAuth
@@ -32,6 +33,14 @@ func NewUserHandler(svc primary.UserManager) *UserHandler {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /users [get]
 func (u *UserHandler) ListUsers(c echo.Context) error {
+	_, me, err := u.caller(c)
+	if err != nil {
+		return handleDomainError(c, err)
+	}
+	if !me.IsAdmin() {
+		return c.JSON(http.StatusOK, response.FromDomainListUserToResponse([]*domain.User{me}))
+	}
+
 	users, err := u.svc.ListUsers(c.Request().Context())
 	if err != nil {
 		return handleDomainError(c, err)
@@ -55,12 +64,19 @@ func (u *UserHandler) ListUsers(c echo.Context) error {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /users/{id} [get]
 func (u *UserHandler) GetUserByID(c echo.Context) error {
+	callerID, me, err := u.caller(c)
+	if err != nil {
+		return handleDomainError(c, err)
+	}
 
 	idParam := strings.TrimSpace(c.Param("id"))
 	id, err := uuid.Parse(idParam)
 	if err != nil {
-		log.Errorf("Error parsing user id %s: %s", id, err)
+		log.Errorf("Error parsing user id %s: %s", idParam, err)
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+	}
+	if id != callerID && !me.IsAdmin() {
+		return handleDomainError(c, domain_errors.NewForbiddenMsg("access denied"))
 	}
 
 	user, err := u.svc.GetUserByID(c.Request().Context(), id)
@@ -91,10 +107,18 @@ func (u *UserHandler) GetUserByID(c echo.Context) error {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /users/{id} [put]
 func (u *UserHandler) UpdateUser(c echo.Context) error {
+	callerID, me, err := u.caller(c)
+	if err != nil {
+		return handleDomainError(c, err)
+	}
+
 	idParam := c.Param("id")
 	id, err := uuid.Parse(idParam)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+	}
+	if id != callerID && !me.IsAdmin() {
+		return handleDomainError(c, domain_errors.NewForbiddenMsg("access denied"))
 	}
 
 	var req request.UpdateUserRequest
@@ -148,6 +172,21 @@ func (h *UserHandler) UpdateRole(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"message": "user role updated successfully"})
 }
 
+func (u *UserHandler) caller(c echo.Context) (uuid.UUID, *domain.User, error) {
+	callerID, err := requireUserID(c)
+	if err != nil {
+		return uuid.Nil, nil, domain_errors.NewUnauthorizedMsg("unauthorized")
+	}
+	me, err := u.svc.GetUserByID(c.Request().Context(), callerID)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	if me == nil {
+		return uuid.Nil, nil, domain_errors.NewNotFoundMsg("user not found")
+	}
+	return callerID, me, nil
+}
+
 // GetMe godoc
 // @Summary Get current authenticated user
 // @Description Returns the authenticated user's profile.
@@ -181,4 +220,3 @@ func (h *UserHandler) GetMe(c echo.Context) error {
 	resp := response.FromDomainUserToResponse(user)
 	return c.JSON(http.StatusOK, resp)
 }
-

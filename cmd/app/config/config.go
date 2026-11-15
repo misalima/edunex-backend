@@ -52,7 +52,7 @@ func Load() *Config {
 		SupabaseJWTKX:      getEnv("SUPABASE_JWT_K_X", ""),
 		SupabaseJWTKY:      getEnv("SUPABASE_JWT_K_Y", ""),
 		GroqAPIKey:         getEnv("GROQ_API_KEY", ""),
-		GroqAPIURL:         getEnv("GROQ_API_URL", ""),
+		GroqAPIURL:         getEnv("GROQ_API_URL", "https://api.groq.com/openai/v1"),
 		GroqModel:          getEnv("GROQ_MODEL", ""),
 		GroqTimeout:        groqTimeout,
 	}

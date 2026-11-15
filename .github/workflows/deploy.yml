@@ -30,5 +30,9 @@ jobs:
             echo "SUPABASE_JWT_K_X=${{ secrets.SUPABASE_JWT_K_X }}" >> .env
             echo "SUPABASE_JWT_K_Y=${{ secrets.SUPABASE_JWT_K_Y }}" >> .env
             echo "SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}" >> .env
-            
+            echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" >> .env
+            echo "GROQ_API_URL=${{ secrets.GROQ_API_URL }}" >> .env
+            echo "GROQ_MODEL=${{ secrets.GROQ_MODEL }}" >> .env
+            echo "GROQ_TIMEOUT=${{ secrets.GROQ_TIMEOUT }}" >> .env
+
             docker compose up -d --build

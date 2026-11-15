@@ -22,6 +22,9 @@ The backend is entirely contained within the `internal/` directory to prevent ex
 - **`postgres/`**: GORM implementations of the `secondary` interfaces (Repositories).
 - **`storage/`**: Supabase Bucket integration for file management.
 - **`security/`**: Infrastructure utilities like the **JWT Validator**.
+- **`extractor/`**: PDF and DOCX text extraction.
+- **`ai/`**: Groq client used for pedagogical analysis.
+- **`queue/`**: Postgres-backed analysis workers.
 - **`logger/`**: Centralized logging utility.
 
 ### Hexagonal Diagram:
@@ -30,9 +33,9 @@ The backend is entirely contained within the `internal/` directory to prevent ex
 ### The Application Core (`internal/core`)
 The `core` is the heart of the application and contains the domain model and use cases. It is strictly decoupled from any specific technology, such as HTTP or SQL.
 
-*   **Domain Entities:** Located in `internal/core/entities`, these are pure Go structs representing pedagogical concepts like `User` and `LessonPlan`.
-*   **Domain Services:** Found in `internal/core/services`, they implement the actual business workflows, such as processing lesson plan uploads and coordinating AI analysis.
-*   **Ports:** The core defines its boundaries through interfaces. **Primary Ports** (`internal/core/interfaces/primary`) define what the core offers to the outside world, while **Secondary Ports** (`internal/core/interfaces/secondary`) define what the core requires from external systems, such as persistence, file storage and soon LLM processing.
+*   **Domain Entities:** Located in `internal/core/domain`, these are pure Go structs representing pedagogical concepts like `User`, `LessonPlan`, `AnalysisJob`, and `LessonPlanAnalysis`.
+*   **Domain Services:** Found in `internal/core/services`, they implement the actual business workflows, such as processing lesson plan uploads and coordinating AI analysis. Lesson plan reads, analysis status, and re-analysis are limited to the owning user, with an admin override.
+*   **Ports:** The core defines its boundaries through interfaces. **Primary Ports** (`internal/core/interfaces/primary`) define what the core offers to the outside world, while **Secondary Ports** (`internal/core/interfaces/secondary`) define what the core requires from external systems, such as persistence, file storage, and the Groq provider.
 
 ### Driving Adapters (`internal/api`)
 The `api` layer serves as the entry point for the application, exposing its functionality via HTTP. It is responsible for request/response marshalling and applying cross-cutting concerns. The **HTTP Handlers** within this layer translate incoming requests into calls to the Core's primary ports. A critical component here is the **Auth Middleware**, which intercepts requests to validate identity. It extracts the authenticated `UserID` and injects it into the Go `context.Context`, allowing the Core to execute business logic without being aware of the underlying authentication mechanism.
@@ -43,7 +46,8 @@ The `infra` layer provides concrete implementations for the secondary ports defi
 *   **Persistence:** Uses **GORM** to interact with PostgreSQL, implementing the repository interfaces.
 *   **Storage:** Integrates with **Supabase Buckets** to manage lesson plan files (PDF/DOCX).
 *   **AI Integration:** Communicates directly with **LLM APIs** from Go to perform pedagogical analysis on uploaded documents.
-*   **Security:** The `internal/infra/security` package contains the **JWT Manager**. This utility validates Supabase JWTs and extracts user identity. It is consumed exclusively by the API layer (Middleware and Handlers), reinforcing the principle that authentication is a transport-level infrastructure concern rather than a core business rule.
+*   **Security:** The `internal/infra/security` package contains the JWT validator. It validates Supabase JWTs and extracts user identity. It is consumed exclusively by the API layer (Middleware and Handlers), reinforcing the principle that authentication is a transport-level infrastructure concern rather than a core business rule.
+*   **Analysis queue:** `internal/infra/queue` runs a worker pool over the `analysis_jobs` table. Workers wake through Postgres `LISTEN/NOTIFY` and a polling fallback, claim a row with `SELECT … FOR UPDATE SKIP LOCKED`, retry failures, and clean up stale `processing` jobs when the process starts.
 
 ## 3. Authentication and Identity Flow
 EduNex leverages **Supabase Auth** as its identity provider. The frontend authenticates directly with Supabase to obtain a JWT, which is then sent in the `Authorization` header. The backend's Auth Middleware uses the JWT Manager to verify the token and resolve the user's UUID. By the time a request reaches a Core Service, the user's identity is already resolved and available in the context, keeping the business logic clean and decoupled from Supabase-specific details.
@@ -51,13 +55,14 @@ EduNex leverages **Supabase Auth** as its identity provider. The frontend authen
 ## 4. Tech Stack Summary
 | Layer | Technology |
 |---|---|
-| Language | Go (Golang) |
+| Language | Go 1.24 |
 | Architecture | Hexagonal (Internalized) |
 | ORM | GORM |
 | Database | PostgreSQL |
+| Job queue | Postgres (`LISTEN/NOTIFY`, polling, `FOR UPDATE SKIP LOCKED`) |
 | Auth & Storage | Supabase (Auth & Buckets) |
-| AI | LLM API (Direct integration via Go) |
-| Frontend | Next.js |
+| AI | Groq |
+| Frontend | Next.js (separate repository) |
 
 ## 5. Implementation Status and Roadmap
 The database schema (`init.sql`) is fully defined for the MVP scope. The implementation of domain services and adapters is progressing incrementally.
@@ -81,8 +86,8 @@ The database schema (`init.sql`) is fully defined for the MVP scope. The impleme
 - [ ] **Performance** — Grades and recovery grades per term.
 
 **AI & Background Jobs:**
-- [ ] **AnalysisJob** — Queue management for AI processing (`pending`, `processing`, `done`, `failed`).
-- [ ] **LessonPlanAnalysis** — Storage for AI-generated feedback on lesson plans.
+- [x] **AnalysisJob** — Queue management for AI processing (`pending`, `processing`, `done`, `failed`).
+- [x] **LessonPlanAnalysis** — Storage for AI-generated feedback on lesson plans.
 
 ## 9. Architectural Decision Records (ADRs)
 
@@ -93,10 +98,10 @@ Adopted to isolate pedagogical domain complexity from infrastructure. This allow
 Used for Auth and Storage to accelerate MVP development. By delegating identity management and file hosting, the project focuses on unique pedagogical features.
 
 **ADR-03 — AI Integration in Go**
-Initially considered a Python microservice. Decided to integrate LLM APIs directly into the Go backend to reduce operational overhead and latency for the MVP (still not implemented).
+Initially considered a Python microservice. The MVP calls Groq directly from the Go backend.
 
-**ADR-04 — JWT Manager Placement**
+**ADR-04 — JWT Validator Placement**
 Authentication is treated as an infrastructure utility. The Core does not depend on JWT logic, ensuring that the business domain remains focused solely on pedagogical workflows.
 
 **ADR-05 — Asynchronous AI Processing**
-Implemented a job queue table (`analysis_jobs`) to handle AI analysis asynchronously. This prevents long-running AI requests from blocking the HTTP response, improving user experience and system reliability.
+Lesson plan analysis runs on a Postgres-backed queue (`analysis_jobs`) so the upload request does not wait on Groq. Workers are notified with `LISTEN/NOTIFY`, poll as a fallback, and claim rows with `FOR UPDATE SKIP LOCKED`. Jobs retry, and `processing` rows left behind by a dead worker are reset on startup.

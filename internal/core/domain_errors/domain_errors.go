@@ -64,8 +64,7 @@ func MapErrorToStatus(err error) int {
 	}
 
 	if errors.Is(err, ErrInvalidCredentials) ||
-		errors.Is(err, ErrInvalidToken) ||
-		errors.Is(err, ErrRefreshTokenExpired) {
+		errors.Is(err, ErrInvalidToken) {
 		return http.StatusUnauthorized
 	}
 

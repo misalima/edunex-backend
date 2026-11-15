@@ -15,10 +15,6 @@ const docTemplate = `{
             "url": "http://www.swagger.io/support",
             "email": "support@edunex.example"
         },
-        "license": {
-            "name": "MIT",
-            "url": "https://opensource.org/licenses/MIT"
-        },
         "version": "{{.Version}}"
     },
     "host": "{{.Host}}",

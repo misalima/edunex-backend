@@ -11,6 +11,7 @@ import (
 	"github.com/misalima/edunex-backend/internal/api/handlers/dto/request"
 	"github.com/misalima/edunex-backend/internal/api/handlers/dto/response"
 	"github.com/misalima/edunex-backend/internal/core/domain"
+	"github.com/misalima/edunex-backend/internal/core/domain_errors"
 	"github.com/misalima/edunex-backend/internal/core/interfaces/primary"
 	"github.com/misalima/edunex-backend/internal/infra/logger"
 	"go.uber.org/zap"
@@ -94,7 +95,7 @@ func (h *LessonPlanHandler) Create(c echo.Context) error {
 
 // List godoc
 // @Summary List lesson plans
-// @Description Returns lesson plans for the authenticated user with pagination and signed URLs.
+// @Description Returns the caller's lesson plans with pagination and signed URLs. Admins receive every plan.
 // @Tags Lesson Plans
 // @Produce json
 // @Security BearerAuth
@@ -106,8 +107,7 @@ func (h *LessonPlanHandler) Create(c echo.Context) error {
 // @Router /lesson-plans [get]
 func (h *LessonPlanHandler) List(c echo.Context) error {
 	ctx := c.Request().Context()
-
-	userID, err := getUserIDFromContext(c)
+	userID, err := requireUserID(c)
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 	}
@@ -150,17 +150,22 @@ func (h *LessonPlanHandler) List(c echo.Context) error {
 // @Success 200 {object} response.LessonPlanResponse
 // @Failure 400 {object} response.ErrorMessageResponse
 // @Failure 401 {object} response.ErrorResponse
+// @Failure 403 {object} response.ErrorResponse
 // @Failure 404 {object} response.ErrorResponse
 // @Failure 500 {object} response.ErrorResponse
 // @Router /lesson-plans/{id} [get]
 func (h *LessonPlanHandler) GetByID(c echo.Context) error {
 	ctx := c.Request().Context()
+	userID, err := requireUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id format"})
 	}
 
-	lp, signedURL, err := h.lessonPlanService.GetLessonPlanWithSignedURL(ctx, id)
+	lp, signedURL, err := h.lessonPlanService.GetLessonPlanWithSignedURL(ctx, userID, id)
 	if err != nil {
 		return handleDomainError(c, err)
 	}
@@ -178,17 +183,22 @@ func (h *LessonPlanHandler) GetByID(c echo.Context) error {
 // @Success 200 {object} response.LessonPlanAnalysisStatusResponse
 // @Failure 400 {object} response.ErrorMessageResponse
 // @Failure 401 {object} response.ErrorResponse
+// @Failure 403 {object} response.ErrorResponse
 // @Failure 404 {object} response.ErrorResponse
 // @Failure 500 {object} response.ErrorResponse
 // @Router /lesson-plans/{id}/analysis [get]
 func (h *LessonPlanHandler) GetAnalysis(c echo.Context) error {
 	ctx := c.Request().Context()
+	userID, err := requireUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id format"})
 	}
 
-	analysisStatus, err := h.lessonPlanService.GetAnalysisStatus(ctx, id)
+	analysisStatus, err := h.lessonPlanService.GetAnalysisStatus(ctx, userID, id)
 	if err != nil {
 		return handleDomainError(c, err)
 	}
@@ -217,7 +227,7 @@ func (h *LessonPlanHandler) Delete(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid id format"})
 	}
 
-	userID, err := getUserIDFromContext(c)
+	userID, err := requireUserID(c)
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 	}
@@ -227,4 +237,45 @@ func (h *LessonPlanHandler) Delete(c echo.Context) error {
 	}
 
 	return c.NoContent(http.StatusNoContent)
+}
+
+// Analyze godoc
+// @Summary Analyze lesson plan
+// @Description Enqueues a lesson plan the caller owns for AI analysis. Admins may enqueue any plan.
+// @Tags Analysis
+// @Produce json
+// @Security BearerAuth
+// @Param lesson_plan_id path string true "Lesson plan ID"
+// @Success 202 {object} response.EnqueueAnalysisResponse
+// @Failure 400 {object} response.ErrorMessageResponse
+// @Failure 401 {object} response.ErrorResponse
+// @Failure 403 {object} response.ErrorResponse
+// @Failure 404 {object} response.ErrorResponse
+// @Failure 500 {object} response.ErrorResponse
+// @Router /lesson-plans/{lesson_plan_id}/analyze [post]
+func (h *LessonPlanHandler) Analyze(c echo.Context) error {
+	ctx := c.Request().Context()
+	userID, err := requireUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	}
+
+	lessonPlanID, err := uuid.Parse(c.Param("lesson_plan_id"))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid lesson_plan_id format"})
+	}
+
+	jobID, err := h.lessonPlanService.RequestAnalysis(ctx, userID, lessonPlanID)
+	if err != nil {
+		if domain_errors.MapErrorToStatus(err) >= http.StatusInternalServerError {
+			logger.Log.Error("handler: failed to enqueue analysis", zap.Error(err), zap.String("lesson_plan_id", lessonPlanID.String()))
+		}
+		return handleDomainError(c, err)
+	}
+
+	return c.JSON(http.StatusAccepted, &response.EnqueueAnalysisResponse{
+		JobID:        jobID.String(),
+		LessonPlanID: lessonPlanID.String(),
+		Status:       "pending",
+	})
 }

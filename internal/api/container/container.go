@@ -156,7 +156,8 @@ func (c *Container) GetLessonPlanHandler() *handlers.LessonPlanHandler {
 		jobManager := c.GetJobManager()
 		analysisRepo := postgres.NewLessonPlanAnalysisRepository(c.db)
 		analysisJobRepo := postgres.NewAnalysisJobRepository(c.db)
-		lpSvc := services.NewLessonPlanService(lpRepo, storage, jobManager, analysisJobRepo, analysisRepo)
+		userRepo := postgres.NewGormUserRepository(c.db)
+		lpSvc := services.NewLessonPlanService(lpRepo, storage, jobManager, analysisJobRepo, analysisRepo, userRepo)
 		c.lessonPlanHandler = handlers.NewLessonPlanHandler(lpSvc)
 	})
 	return c.lessonPlanHandler
@@ -259,4 +260,3 @@ func (c *Container) Close() {
 		c.wsHub.Stop()
 	}
 }
-

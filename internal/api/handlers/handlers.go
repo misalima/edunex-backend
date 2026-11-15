@@ -20,6 +20,14 @@ func getUserIDFromContext(c echo.Context) (uuid.UUID, error) {
 	return uuid.Nil, errors.New("user_id not found in context")
 }
 
+func requireUserID(c echo.Context) (uuid.UUID, error) {
+	id, err := getUserIDFromContext(c)
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, errors.New("unauthorized")
+	}
+	return id, nil
+}
+
 func handleDomainError(c echo.Context, err error) error {
 	status := domain_errors.MapErrorToStatus(err)
 	code := domain_errors.CodeFromError(err)

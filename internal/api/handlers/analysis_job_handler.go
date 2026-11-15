@@ -1,13 +1,11 @@
 package handlers
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/misalima/edunex-backend/internal/api/handlers/dto/response"
-	"github.com/misalima/edunex-backend/internal/core/domain_errors"
 	"github.com/misalima/edunex-backend/internal/infra/logger"
 	"github.com/misalima/edunex-backend/internal/infra/queue"
 	"go.uber.org/zap"
@@ -19,51 +17,6 @@ type AnalysisJobHandler struct {
 
 func NewAnalysisJobHandler(jobManager *queue.JobManager) *AnalysisJobHandler {
 	return &AnalysisJobHandler{jobManager: jobManager}
-}
-
-// Analyze godoc
-// @Summary Analyze lesson plan
-// @Description Enqueues a lesson plan for AI analysis processing in background
-// @Tags Analysis
-// @Produce json
-// @Security BearerAuth
-// @Param lesson_plan_id path string true "Lesson plan ID"
-// @Success 202 {object} response.EnqueueAnalysisResponse
-// @Failure 400 {object} response.ErrorMessageResponse
-// @Failure 401 {object} response.ErrorResponse
-// @Failure 404 {object} response.ErrorResponse
-// @Failure 500 {object} response.ErrorResponse
-// @Router /lesson-plans/{lesson_plan_id}/analyze [post]
-func (h *AnalysisJobHandler) Analyze(c echo.Context) error {
-	ctx := c.Request().Context()
-
-	lessonPlanIDStr := c.Param("lesson_plan_id")
-	lessonPlanID, err := uuid.Parse(lessonPlanIDStr)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid lesson_plan_id format"})
-	}
-
-	jobID, err := h.jobManager.Enqueue(ctx, lessonPlanID)
-	if err != nil {
-		if errors.Is(err, domain_errors.ErrLessonPlanNotFound) || errors.Is(err, domain_errors.ErrNotFound) {
-			return c.JSON(http.StatusNotFound, map[string]string{"error": "lesson plan not found"})
-		}
-
-		logger.Log.Error("failed to enqueue analysis job",
-			zap.Error(err),
-			zap.String("lesson_plan_id", lessonPlanID.String()))
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to enqueue analysis"})
-	}
-
-	logger.Log.Info("analysis job enqueued",
-		zap.String("job_id", jobID.String()),
-		zap.String("lesson_plan_id", lessonPlanID.String()))
-
-	return c.JSON(http.StatusAccepted, &response.EnqueueAnalysisResponse{
-		JobID:        jobID.String(),
-		LessonPlanID: lessonPlanID.String(),
-		Status:       "pending",
-	})
 }
 
 // GetJobStatus godoc
@@ -105,12 +58,13 @@ func (h *AnalysisJobHandler) GetJobStatus(c echo.Context) error {
 
 // GetMetrics godoc
 // @Summary Get job metrics
-// @Description Returns job processing metrics and statistics
+// @Description Returns job processing metrics. Admin only.
 // @Tags Analysis
 // @Produce json
 // @Security BearerAuth
 // @Success 200 {object} response.JobMetricsResponse
 // @Failure 401 {object} response.ErrorResponse
+// @Failure 403 {object} response.ErrorResponse
 // @Failure 500 {object} response.ErrorResponse
 // @Router /analysis-jobs/metrics [get]
 func (h *AnalysisJobHandler) GetMetrics(c echo.Context) error {

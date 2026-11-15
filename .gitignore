@@ -15,6 +15,9 @@ main
 #environment files
 .env
 
+# TokenSave local data
+.tokensave/
+
 # Dependency directories (remove the comment below if you use Go modules vendor)
 # /vendor/
 

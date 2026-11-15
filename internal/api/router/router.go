@@ -39,11 +39,11 @@ func RegisterRoutes(e *echo.Echo, c *container.Container) {
 	lPGroup.GET("", c.GetLessonPlanHandler().List)
 	lPGroup.GET("/:id", c.GetLessonPlanHandler().GetByID)
 	lPGroup.DELETE("/:id", c.GetLessonPlanHandler().Delete)
-	lPGroup.POST("/:lesson_plan_id/analyze", c.GetAnalysisJobHandler().Analyze)
+	lPGroup.POST("/:lesson_plan_id/analyze", c.GetLessonPlanHandler().Analyze)
 	lPGroup.GET("/:id/analysis", c.GetLessonPlanHandler().GetAnalysis)
 
 	// Analysis Jobs
 	analysisGroup := v1.Group("/analysis-jobs")
 	analysisGroup.GET("/:job_id", c.GetAnalysisJobHandler().GetJobStatus)
-	analysisGroup.GET("/metrics", c.GetAnalysisJobHandler().GetMetrics)
+	analysisGroup.GET("/metrics", c.GetAnalysisJobHandler().GetMetrics, middleware.AdminOnly(c.GetUserManager()))
 }
