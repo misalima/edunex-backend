@@ -27,7 +27,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      DB_HOST: postgres  # Nome do serviço do banco no Docker Compose
+      DB_HOST: postgres  # Postgres service name in Docker Compose
       DB_PORT: 5432
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}

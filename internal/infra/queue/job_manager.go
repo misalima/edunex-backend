@@ -403,8 +403,8 @@ func (jm *JobManager) handleJobFailure(jobID uuid.UUID, errorMsg string) {
 			cb := jm.onStatusUpdate
 			jm.mu.RUnlock()
 			if cb != nil {
-				// Se atingiu o número máximo de tentativas, sinaliza como "failed" definitivo.
-				// Caso contrário, continua como "pending" (esperando retry)
+				// Max attempts reached: report a terminal "failed".
+				// Otherwise stay "pending" and wait for a retry.
 				status := "failed"
 				if job.Attempts < jm.config.MaxAttempts {
 					status = "pending"

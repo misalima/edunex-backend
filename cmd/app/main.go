@@ -1,7 +1,7 @@
-// Adiciona comentários de anotação do Swagger (swag) no topo de `main.go` e importa o pacote `docs` gerado para registrar a especificação Swagger.
+// Swagger (swag) annotations live at the top of main.go. The generated docs package is imported to register the spec.
 // @title Edunex API
 // @version 1.0
-// @description API do backend do Edunex
+// @description EduNex backend API
 // @termsOfService http://swagger.io/terms/
 // @contact.name API Support
 // @contact.url http://www.swagger.io/support
@@ -111,7 +111,7 @@ func setupMiddleware(e *echo.Echo) {
 		LogLatency:  true,
 		LogError:    true,
 		LogRemoteIP: true,
-		HandleError: true, // Importante para logar erros que chegam no Echo
+		HandleError: true, // Required so Echo logs errors that reach this middleware.
 		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
 			if v.Error != nil {
 				logger.Log.Error("request error",

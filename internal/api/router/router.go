@@ -8,10 +8,10 @@ import (
 )
 
 func RegisterRoutes(e *echo.Echo, c *container.Container) {
-	// Rota do Swagger UI
+	// Swagger UI route.
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 
-	// Rotas públicas
+	// Public routes.
 	e.GET("/health", c.GetHealthHandler().HealthHandler)
 
 	// WebSocket: ticket is a short-lived single-use token (never put the JWT in the URL).

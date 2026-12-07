@@ -1,76 +1,76 @@
 #!/bin/bash
 
-# Script de verificação CI para EDUNEX
-# Verifica build, testes e cobertura
+# CI check script for EduNex.
+# Checks build, tests, and coverage.
 
 set -e
 
-echo "🔥 EDUNEX CI CHECK - Iniciando verificação"
+echo "🔥 EDUNEX CI CHECK - Starting"
 echo "=========================================="
 
-# 1. Verificar se estamos no diretório correto
+# 1. Confirm we are in the repository root
 if [ ! -f "go.mod" ]; then
-    echo "❌ ERRO: Não encontrado go.mod. Certifique-se de estar no diretório raiz do EDUNEX."
+    echo "❌ ERROR: go.mod not found. Run this from the EduNex repository root."
     exit 1
 fi
 
-echo "✅ Diretório correto detectado"
+echo "✅ Repository root detected"
 
-# 2. Verificar dependências
-echo "📦 Verificando dependências..."
+# 2. Check dependencies
+echo "📦 Checking dependencies..."
 go mod tidy
 if [ $? -ne 0 ]; then
-    echo "⚠️  Aviso: Problemas ao verificar dependências"
+    echo "⚠️  Warning: dependency check failed"
 fi
 
-# 3. Build do projeto
-echo "🔨 Executando build..."
+# 3. Build the project
+echo "🔨 Building..."
 go build ./...
 if [ $? -ne 0 ]; then
-    echo "❌ ERRO: Build falhou"
+    echo "❌ ERROR: build failed"
     exit 1
 fi
-echo "✅ Build bem-sucedido"
+echo "✅ Build succeeded"
 
-# 4. Executar testes
-echo "🧪 Executando testes..."
+# 4. Run tests
+echo "🧪 Running tests..."
 go test ./... -v
 TEST_RESULT=$?
 if [ $TEST_RESULT -ne 0 ]; then
-    echo "❌ ERRO: Testes falharam"
+    echo "❌ ERROR: tests failed"
     exit 1
 fi
-echo "✅ Todos os testes passaram"
+echo "✅ All tests passed"
 
-# 5. Verificar cobertura
-echo "📊 Gerando relatório de cobertura..."
+# 5. Check coverage
+echo "📊 Generating coverage report..."
 go test ./... -coverprofile=coverage.out
 COVERAGE=$(go tool cover -func=coverage.out | grep total | awk '{print $3}')
-echo "📈 Cobertura de testes: $COVERAGE"
+echo "📈 Test coverage: $COVERAGE"
 
-# 6. Gerar relatório HTML de cobertura
+# 6. Generate the HTML coverage report
 go tool cover -html=coverage.out -o coverage.html
-echo "📄 Relatório HTML gerado: coverage.html"
+echo "📄 HTML report written to coverage.html"
 
-# 7. Verificar formatação
-echo "🎨 Verificando formatação..."
+# 7. Check formatting
+echo "🎨 Checking formatting..."
 go fmt ./...
-echo "✅ Formatação verificada"
+echo "✅ Formatting checked"
 
-# 8. Verificar imports não utilizados
-echo "🧹 Verificando imports não utilizados..."
+# 8. Check for unused imports and other vet issues
+echo "🧹 Running go vet..."
 go vet ./...
 if [ $? -ne 0 ]; then
-    echo "⚠️  Aviso: Problemas encontrados com go vet"
+    echo "⚠️  Warning: go vet reported problems"
 fi
 
 echo ""
 echo "=========================================="
-echo "🔥 EDUNEX CI CHECK - CONCLUSÃO"
+echo "🔥 EDUNEX CI CHECK - DONE"
 echo "✅ Build: OK"
-echo "✅ Testes: OK"
-echo "📈 Cobertura: $COVERAGE"
-echo "✅ Formatação: OK"
+echo "✅ Tests: OK"
+echo "📈 Coverage: $COVERAGE"
+echo "✅ Formatting: OK"
 echo ""
-echo "🎉 Todas as verificações passaram com sucesso!"
+echo "🎉 All checks passed."
 echo "=========================================="

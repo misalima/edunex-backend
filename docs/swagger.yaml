@@ -227,7 +227,7 @@ info:
     email: support@edunex.example
     name: API Support
     url: http://www.swagger.io/support
-  description: API do backend do Edunex
+  description: EduNex backend API
   termsOfService: http://swagger.io/terms/
   title: Edunex API
   version: "1.0"

@@ -20,7 +20,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Container centraliza a criação (lazy) e cache das dependências da aplicação.
+// Container lazily creates and caches application dependencies.
 type Container struct {
 	db  *gorm.DB
 	cfg *config.Config
@@ -206,7 +206,7 @@ func (c *Container) GetJobManager() *queue.JobManager {
 			analysisJobRepo,
 		)
 
-		// Injeta o callback que conecta o JobManager ao WebSocket Hub
+		// Wire the callback that connects the JobManager to the WebSocket hub.
 		hub := c.GetWsHub()
 		jm.SetStatusUpdateCallback(func(userID, lessonPlanID uuid.UUID, status string) {
 			hub.BroadcastToUser(userID, map[string]interface{}{

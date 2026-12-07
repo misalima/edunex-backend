@@ -5,14 +5,14 @@ RUN apk add --no-cache git
 
 WORKDIR /app
 
-# Copia arquivos de dependências
+# Copy dependency files
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copia o restante do código
+# Copy the rest of the source
 COPY . .
 
-# Compila o binário (Ajuste o caminho se o seu main.go não estiver em cmd/app/main.go)
+# Build the binary (change the path if main.go is not at cmd/app/main.go)
 RUN go build -o edunex-api cmd/app/main.go
 
 # Stage 2: Runtime
@@ -22,10 +22,10 @@ RUN apk --no-cache add ca-certificates
 
 WORKDIR /root/
 
-# Copia o binário do builder
+# Copy the binary from the builder stage
 COPY --from=builder /app/edunex-api .
 
-# Expõe a porta da API
+# Expose the API port
 EXPOSE 8080
 
 CMD ["./edunex-api"]

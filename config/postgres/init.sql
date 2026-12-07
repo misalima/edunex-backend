@@ -54,7 +54,7 @@ CREATE TYPE activity_status_enum AS ENUM (
     'done'
     );
 
--- Fila de processamento IA
+-- AI processing queue
 CREATE TYPE job_status_enum AS ENUM (
     'pending',
     'processing',

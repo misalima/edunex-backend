@@ -24,8 +24,8 @@ func NewWsHandler(hub *wsInfra.Hub, tickets *wsInfra.TicketStore) *WsHandler {
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
 			CheckOrigin: func(r *http.Request) bool {
-				// Permitir todas as origens para facilidade no dev/local.
-				// Next.js (client) fará a requisição a partir de portas locais distintas.
+				// Allow every origin for local development.
+				// The Next.js client connects from a different local port.
 				return true
 			},
 		},

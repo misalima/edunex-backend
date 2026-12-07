@@ -5,7 +5,7 @@
     ],
     "swagger": "2.0",
     "info": {
-        "description": "API do backend do Edunex",
+        "description": "EduNex backend API",
         "title": "Edunex API",
         "termsOfService": "http://swagger.io/terms/",
         "contact": {

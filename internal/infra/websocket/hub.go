@@ -11,7 +11,7 @@ import (
 )
 
 type Hub struct {
-	// Conexões registradas indexadas por userID
+	// Registered connections indexed by userID
 	clients    map[uuid.UUID]map[*Client]bool
 	clientsMu  sync.RWMutex
 	register   chan *Client
@@ -31,7 +31,7 @@ func NewHub() *Hub {
 	}
 }
 
-// Register enfileira o client no event loop. Retorna false se o hub já foi parado.
+// Register enqueues the client on the event loop. Returns false if the hub has already stopped.
 func (h *Hub) Register(c *Client) bool {
 	select {
 	case <-h.ctx.Done():
@@ -101,7 +101,7 @@ func (h *Hub) Stop() {
 	}
 }
 
-// BroadcastToUser envia dados JSON para todas as conexões ativas de um userID
+// BroadcastToUser sends JSON to every active connection for a userID.
 func (h *Hub) BroadcastToUser(userID uuid.UUID, message interface{}) {
 	payload, err := json.Marshal(message)
 	if err != nil {
@@ -116,7 +116,7 @@ func (h *Hub) BroadcastToUser(userID uuid.UUID, message interface{}) {
 		return
 	}
 
-	// Cria uma cópia dos clients para evitar segurar o lock de leitura durante o envio lento
+	// Copy the clients so the read lock is not held during a slow send.
 	clientsCopy := make([]*Client, 0, len(userClients))
 	for client := range userClients {
 		clientsCopy = append(clientsCopy, client)
@@ -127,7 +127,7 @@ func (h *Hub) BroadcastToUser(userID uuid.UUID, message interface{}) {
 		if client.trySend(payload) {
 			continue
 		}
-		// Fechado ou buffer cheio -> desconecta sem panic em canal fechado
+		// Closed or buffer full: disconnect without panicking on a closed channel.
 		logger.Log.Warn("WS Client send dropped, unregistering client",
 			zap.String("user_id", userID.String()),
 			zap.String("remote_addr", client.conn.RemoteAddr().String()))

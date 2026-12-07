@@ -11,16 +11,16 @@ import (
 )
 
 const (
-	// Tempo permitido para escrever uma mensagem no peer
+	// Time allowed to write a message to the peer.
 	writeWait = 10 * time.Second
 
-	// Tempo permitido para ler o próximo pong do peer
+	// Time allowed to read the next pong from the peer.
 	pongWait = 60 * time.Second
 
-	// Período de envio de pings ao peer (deve ser menor que pongWait)
+	// How often to ping the peer (must be less than pongWait).
 	pingPeriod = (pongWait * 9) / 10
 
-	// Tamanho máximo da mensagem recebida do peer (não esperamos comandos, apenas batimentos)
+	// Max size of a message from the peer (heartbeats only, not commands).
 	maxMessageSize = 512
 )
 
@@ -43,8 +43,8 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID uuid.UUID) *Client {
 	}
 }
 
-// trySend enfileira uma mensagem sem panic se o canal já foi fechado.
-// Retorna false se o client já foi fechado ou se o buffer está cheio.
+// trySend enqueues a message without panicking if the channel is already closed.
+// Returns false if the client is already closed or the buffer is full.
 func (c *Client) trySend(message []byte) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -59,7 +59,7 @@ func (c *Client) trySend(message []byte) bool {
 	}
 }
 
-// closeSend fecha o canal send no máximo uma vez.
+// closeSend closes the send channel at most once.
 func (c *Client) closeSend() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -70,7 +70,7 @@ func (c *Client) closeSend() {
 	close(c.send)
 }
 
-// ReadPump lê dados da conexão. Só serve para detectar desconexão e manter o batimento
+// ReadPump reads the connection only to detect disconnects and keep the heartbeat alive.
 func (c *Client) ReadPump() {
 	defer func() {
 		c.hub.Unregister(c)
@@ -100,7 +100,7 @@ func (c *Client) ReadPump() {
 	}
 }
 
-// WritePump consome as mensagens pendentes no canal send e envia via WebSocket
+// WritePump drains pending messages on the send channel and writes them to the WebSocket.
 func (c *Client) WritePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
@@ -116,7 +116,7 @@ func (c *Client) WritePump() {
 				return
 			}
 			if !ok {
-				// O Hub fechou o canal send
+				// The hub closed the send channel.
 				if err := c.conn.WriteMessage(websocket.CloseMessage, []byte{}); err != nil {
 					logger.Log.Debug("WS failed to write close message", zap.Error(err), zap.String("user_id", c.userID.String()))
 				}
@@ -134,7 +134,7 @@ func (c *Client) WritePump() {
 				return
 			}
 
-			// Consome mensagens extras enfileiradas no mesmo tick
+			// Drain extra messages queued in the same tick.
 			n := len(c.send)
 			for i := 0; i < n; i++ {
 				if _, err := w.Write([]byte{'\n'}); err != nil {
