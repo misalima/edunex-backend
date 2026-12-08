@@ -220,9 +220,9 @@ func (jm *JobManager) Enqueue(ctx context.Context, lessonPlanID uuid.UUID) (uuid
 		return uuid.Nil, fmt.Errorf("failed to upsert job: %w", err)
 	}
 
-	// Send NOTIFY to database
+	// NOTIFY não aceita parâmetro ($1). pg_notify aceita.
 	err = jm.db.WithContext(ctx).
-		Exec("NOTIFY analysis_jobs_channel, ?", jobID.String()).Error
+		Exec("SELECT pg_notify('analysis_jobs_channel', ?)", jobID.String()).Error
 	if err != nil {
 		logger.Log.Warn("failed to send notification", zap.Error(err), zap.String("job_id", jobID.String()))
 		// Don't fail enqueue - polling will pick it up
@@ -255,20 +255,40 @@ func (jm *JobManager) worker(id int) {
 			return
 
 		case jobID := <-jm.jobChan:
-			if jobID == uuid.Nil {
-				// Wake-up signal from polling fallback: try to fetch any pending job
-				jm.fetchAndProcessNextJob(id)
-			} else {
-				// Specific job ID from notification
-				jm.processJob(jobID, id)
-			}
+			jm.safeHandleJob(id, jobID)
 		}
 	}
 }
 
+// safeHandleJob runs one job (or a wake-up claim) and keeps the worker alive on panic.
+func (jm *JobManager) safeHandleJob(workerID int, jobID uuid.UUID) {
+	failID := jobID
+	defer func() {
+		if r := recover(); r != nil {
+			errorMsg := fmt.Sprintf("panic: %v", r)
+			logger.Log.Error("worker panic recovered",
+				zap.Any("panic", r),
+				zap.Int("worker_id", workerID),
+				zap.String("job_id", failID.String()),
+			)
+			if failID != uuid.Nil {
+				jm.handleJobFailure(failID, errorMsg)
+			}
+		}
+	}()
+
+	if jobID == uuid.Nil {
+		// Wake-up signal from polling fallback: try to fetch any pending job
+		jm.fetchAndProcessNextJob(workerID, &failID)
+		return
+	}
+	jm.processJob(jobID, workerID)
+}
+
 // fetchAndProcessNextJob tries to claim and process the next available pending job.
 // Used when receiving wake-up signal from polling fallback.
-func (jm *JobManager) fetchAndProcessNextJob(workerID int) {
+// claimedID is set before processing so a panic can still mark that job as failed.
+func (jm *JobManager) fetchAndProcessNextJob(workerID int, claimedID *uuid.UUID) {
 	job, err := jm.analysisJobRepo.FetchPendingJob(jm.ctx)
 	if err != nil {
 		logger.Log.Error("failed to fetch next job", zap.Error(err), zap.Int("worker_id", workerID))
@@ -280,7 +300,9 @@ func (jm *JobManager) fetchAndProcessNextJob(workerID int) {
 		return
 	}
 
-	// Process the claimed job
+	if claimedID != nil {
+		*claimedID = job.ID
+	}
 	jm.processJobWithData(job, workerID)
 }
 

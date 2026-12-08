@@ -48,3 +48,9 @@ bin/
 build/
 dist/
 
+# Local fixtures for manual upload tests
+testdata/
+
+# Cursor project settings / MCP
+.cursor/
+

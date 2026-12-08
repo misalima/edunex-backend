@@ -391,6 +391,128 @@ func TestJobManager_PipelineAIFailure(t *testing.T) {
 	}
 }
 
+func TestJobManager_WorkerSurvivesJobPanic(t *testing.T) {
+	panicJobID := uuid.New()
+	okJobID := uuid.New()
+	panicLessonPlanID := uuid.New()
+	okLessonPlanID := uuid.New()
+
+	ext := &mockDataExtractor{
+		extractStorageFn: func(ctx context.Context, objectPath string) (string, error) {
+			if objectPath == "panic.pdf" {
+				panic("extractor boom")
+			}
+			return "ok content", nil
+		},
+	}
+	lpLoader := &mockLessonPlanLoader{
+		getByIDFn: func(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, error) {
+			path := "ok.pdf"
+			if id == panicLessonPlanID {
+				path = "panic.pdf"
+			}
+			return &domain.LessonPlan{
+				ID:       id,
+				UserID:   uuid.New(),
+				Title:    "Mock Lesson Plan",
+				FilePath: path,
+			}, nil
+		},
+	}
+	analysisLoader := &mockLessonPlanAnalysisLoader{}
+	jobLoader := &mockAnalysisJobLoader{}
+
+	var failCalled, saveCalled int32
+	jobLoader.fetchByIDFn = func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+		lessonPlanID := okLessonPlanID
+		if jobID == panicJobID {
+			lessonPlanID = panicLessonPlanID
+		}
+		return &domain.AnalysisJob{
+			ID:           jobID,
+			LessonPlanID: lessonPlanID,
+			Status:       "processing",
+			Attempts:     0,
+		}, nil
+	}
+	jobLoader.markFailedFn = func(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error {
+		if jobID != panicJobID {
+			t.Errorf("expected panic job %v to fail, got %v", panicJobID, jobID)
+		}
+		if errorMsg == "" {
+			t.Error("expected non-empty panic error message")
+		}
+		atomic.AddInt32(&failCalled, 1)
+		return nil
+	}
+	jobLoader.saveAndDoneFn = func(ctx context.Context, analysis *domain.LessonPlanAnalysis, jobID uuid.UUID) error {
+		if jobID != okJobID {
+			t.Fatalf("expected success job %v, got %v", okJobID, jobID)
+		}
+		atomic.AddInt32(&saveCalled, 1)
+		return nil
+	}
+	jobLoader.getJobByIDFn = func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+		return &domain.AnalysisJob{
+			ID:           jobID,
+			LessonPlanID: panicLessonPlanID,
+			Status:       "processing",
+			Attempts:     1,
+		}, nil
+	}
+
+	config := &JobManagerConfig{
+		WorkerCount:    1,
+		MaxAttempts:    3,
+		PollInterval:   time.Hour,
+		StaleThreshold: 30 * time.Minute,
+	}
+	jm := NewJobManager(nil, "", config, &mockAIProvider{}, ext, lpLoader, analysisLoader, jobLoader)
+
+	if err := jm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		if err := jm.Stop(); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	}()
+
+	jm.jobChan <- panicJobID
+
+	deadline := time.After(2 * time.Second)
+	for atomic.LoadInt32(&failCalled) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for MarkJobFailed after panic")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	jm.jobChan <- okJobID
+
+	deadline = time.After(2 * time.Second)
+	for atomic.LoadInt32(&saveCalled) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for second job; worker likely died after panic")
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	if atomic.LoadInt32(&failCalled) != 1 {
+		t.Fatalf("expected MarkJobFailed once, got %d", failCalled)
+	}
+	if jm.metrics.FailedJobs.Load() != 1 {
+		t.Fatalf("expected failed jobs metric 1, got %d", jm.metrics.FailedJobs.Load())
+	}
+	if jm.metrics.SuccessfulJobs.Load() != 1 {
+		t.Fatalf("expected successful jobs metric 1, got %d", jm.metrics.SuccessfulJobs.Load())
+	}
+}
+
 func TestJobManager_StartStopLifecycle(t *testing.T) {
 	ai := &mockAIProvider{}
 	ext := &mockDataExtractor{}
