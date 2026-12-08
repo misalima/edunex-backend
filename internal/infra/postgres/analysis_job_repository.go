@@ -247,8 +247,9 @@ func (r *AnalysisJobRepository) GetJobByLessonPlanID(ctx context.Context, lesson
 	return job.ToDomain(), nil
 }
 
-// CleanupStaleProcessingJobs marks processing jobs that haven't been updated as pending (recovery from crashes)
-func (r *AnalysisJobRepository) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) error {
+// CleanupStaleProcessingJobs marks processing jobs that haven't been updated as pending (recovery from crashes).
+// Returns the number of jobs reclaimed.
+func (r *AnalysisJobRepository) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error) {
 	staleBefore := time.Now().Add(-staleThreshold)
 
 	result := r.db.WithContext(ctx).
@@ -260,10 +261,10 @@ func (r *AnalysisJobRepository) CleanupStaleProcessingJobs(ctx context.Context, 
 		})
 
 	if result.Error != nil {
-		return fmt.Errorf("failed to cleanup stale jobs: %w", result.Error)
+		return 0, fmt.Errorf("failed to cleanup stale jobs: %w", result.Error)
 	}
 
-	return nil
+	return result.RowsAffected, nil
 }
 
 // GetJobStatistics returns job statistics

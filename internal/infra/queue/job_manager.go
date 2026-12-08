@@ -18,10 +18,11 @@ import (
 
 // JobManagerConfig holds configuration for the job manager
 type JobManagerConfig struct {
-	WorkerCount    int
-	MaxAttempts    int
-	PollInterval   time.Duration
-	StaleThreshold time.Duration
+	WorkerCount      int
+	MaxAttempts      int
+	PollInterval     time.Duration
+	StaleThreshold   time.Duration
+	ReaperInterval   time.Duration
 }
 
 // DefaultJobManagerConfig returns a sensible default configuration
@@ -30,6 +31,7 @@ func DefaultJobManagerConfig() *JobManagerConfig {
 		WorkerCount:    3,
 		MaxAttempts:    3,
 		PollInterval:   10 * time.Second,
+		ReaperInterval: 5 * time.Minute,
 		StaleThreshold: 30 * time.Minute,
 	}
 }
@@ -55,6 +57,7 @@ type JobManager struct {
 	isRunning       bool
 	metrics         *JobMetrics
 	pollTicker      *time.Ticker
+	reaperTicker    *time.Ticker
 	onStatusUpdate  StatusUpdateCallback
 	mu              sync.RWMutex
 }
@@ -133,9 +136,11 @@ func (jm *JobManager) Start() error {
 	}
 
 	// Cleanup stale jobs left from previous instance
-	if err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold); err != nil {
+	if n, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold); err != nil {
 		logger.Log.Error("failed to cleanup stale jobs", zap.Error(err))
 		// Don't fail startup for this
+	} else if n > 0 {
+		logger.Log.Info("stale jobs cleaned up on startup", zap.Int64("count", n))
 	}
 
 	// Start worker pool
@@ -148,6 +153,13 @@ func (jm *JobManager) Start() error {
 	jm.pollTicker = time.NewTicker(jm.config.PollInterval)
 	jm.workerWg.Add(1)
 	go jm.pollFallback()
+
+	if jm.config.ReaperInterval <= 0 {
+		jm.config.ReaperInterval = DefaultJobManagerConfig().ReaperInterval
+	}
+	jm.reaperTicker = time.NewTicker(jm.config.ReaperInterval)
+	jm.workerWg.Add(1)
+	go jm.staleReaper()
 
 	jm.mu.Lock()
 	jm.isRunning = true
@@ -175,6 +187,11 @@ func (jm *JobManager) Stop() error {
 	// Stop polling
 	if jm.pollTicker != nil {
 		jm.pollTicker.Stop()
+	}
+
+	// Stop reaper
+	if jm.reaperTicker != nil {
+		jm.reaperTicker.Stop()
 	}
 
 	// Stop notification listener
@@ -466,6 +483,28 @@ func (jm *JobManager) pollFallback() {
 			default:
 				// Channel full, will retry on next poll
 				logger.Log.Debug("polling signal dropped (channel full)")
+			}
+		}
+	}
+}
+
+func (jm *JobManager) staleReaper() {
+	defer jm.workerWg.Done()
+
+	logger.Log.Info("Stale reaper started", zap.Duration("interval", jm.config.ReaperInterval))
+
+	for {
+		select {
+		case <-jm.ctx.Done():
+			logger.Log.Info("Stale reaper stopped")
+			return
+
+		case <-jm.reaperTicker.C:
+			n, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold)
+			if err != nil {
+				logger.Log.Error("failed to cleanup stale jobs", zap.Error(err))
+			} else if n > 0 {
+				logger.Log.Debug("stale jobs cleaned up", zap.Int64("count", n))
 			}
 		}
 	}

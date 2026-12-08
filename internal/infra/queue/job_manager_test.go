@@ -109,7 +109,7 @@ type mockAnalysisJobLoader struct {
 	markDoneFn    func(ctx context.Context, jobID uuid.UUID) error
 	markFailedFn  func(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error
 	getJobByLPFn  func(ctx context.Context, lessonPlanID uuid.UUID) (*domain.AnalysisJob, error)
-	cleanupFn     func(ctx context.Context, staleThreshold time.Duration) error
+	cleanupFn     func(ctx context.Context, staleThreshold time.Duration) (int64, error)
 	getStatsFn    func(ctx context.Context) (map[string]int64, error)
 	saveAndDoneFn func(ctx context.Context, analysis *domain.LessonPlanAnalysis, jobID uuid.UUID) error
 	getJobByIDFn  func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error)
@@ -157,11 +157,11 @@ func (m *mockAnalysisJobLoader) GetJobByLessonPlanID(ctx context.Context, lesson
 	return nil, nil
 }
 
-func (m *mockAnalysisJobLoader) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) error {
+func (m *mockAnalysisJobLoader) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error) {
 	if m.cleanupFn != nil {
 		return m.cleanupFn(ctx, staleThreshold)
 	}
-	return nil
+	return 0, nil
 }
 
 func (m *mockAnalysisJobLoader) GetJobStatistics(ctx context.Context) (map[string]int64, error) {
@@ -201,6 +201,7 @@ func TestJobManager_SuccessfulPipeline(t *testing.T) {
 		WorkerCount:    1,
 		MaxAttempts:    3,
 		PollInterval:   10 * time.Second,
+		ReaperInterval: time.Hour,
 		StaleThreshold: 30 * time.Minute,
 	}
 
@@ -267,6 +268,7 @@ func TestJobManager_PipelineExtractorFailure(t *testing.T) {
 		WorkerCount:    1,
 		MaxAttempts:    3,
 		PollInterval:   10 * time.Second,
+		ReaperInterval: time.Hour,
 		StaleThreshold: 30 * time.Minute,
 	}
 
@@ -355,6 +357,7 @@ func TestJobManager_PipelineAIFailure(t *testing.T) {
 		WorkerCount:    1,
 		MaxAttempts:    3,
 		PollInterval:   10 * time.Second,
+		ReaperInterval: time.Hour,
 		StaleThreshold: 30 * time.Minute,
 	}
 
@@ -465,6 +468,7 @@ func TestJobManager_WorkerSurvivesJobPanic(t *testing.T) {
 		WorkerCount:    1,
 		MaxAttempts:    3,
 		PollInterval:   time.Hour,
+		ReaperInterval: time.Hour,
 		StaleThreshold: 30 * time.Minute,
 	}
 	jm := NewJobManager(nil, "", config, &mockAIProvider{}, ext, lpLoader, analysisLoader, jobLoader)
@@ -524,13 +528,14 @@ func TestJobManager_StartStopLifecycle(t *testing.T) {
 		WorkerCount:    2,
 		MaxAttempts:    3,
 		PollInterval:   100 * time.Millisecond,
+		ReaperInterval: time.Hour,
 		StaleThreshold: 30 * time.Minute,
 	}
 
 	var cleanupCalled int32
-	jobLoader.cleanupFn = func(ctx context.Context, staleThreshold time.Duration) error {
+	jobLoader.cleanupFn = func(ctx context.Context, staleThreshold time.Duration) (int64, error) {
 		atomic.StoreInt32(&cleanupCalled, 1)
-		return nil
+		return 0, nil
 	}
 
 	jm := NewJobManager(nil, "", config, ai, ext, lpLoader, analysisLoader, jobLoader)
