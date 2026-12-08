@@ -289,7 +289,7 @@ func (jm *JobManager) safeHandleJob(workerID int, jobID uuid.UUID) {
 // Used when receiving wake-up signal from polling fallback.
 // claimedID is set before processing so a panic can still mark that job as failed.
 func (jm *JobManager) fetchAndProcessNextJob(workerID int, claimedID *uuid.UUID) {
-	job, err := jm.analysisJobRepo.FetchPendingJob(jm.ctx)
+	job, err := jm.analysisJobRepo.FetchPendingJob(jm.ctx, jm.config.MaxAttempts)
 	if err != nil {
 		logger.Log.Error("failed to fetch next job", zap.Error(err), zap.Int("worker_id", workerID))
 		return
@@ -314,7 +314,7 @@ func (jm *JobManager) processJob(jobID uuid.UUID, workerID int) {
 	// Fetch and claim the specific job atomically.
 	// FetchPendingJob uses SELECT FOR UPDATE SKIP LOCKED to ensure only one worker gets it.
 	// If this specific job is not pending, we'll skip it (another worker may have claimed it first).
-	job, err := jm.analysisJobRepo.FetchPendingJobByID(jm.ctx, jobID)
+	job, err := jm.analysisJobRepo.FetchPendingJobByID(jm.ctx, jobID, jm.config.MaxAttempts)
 	if err != nil {
 		logger.Log.Error("failed to fetch job", zap.Error(err), zap.String("job_id", jobID.String()))
 		jm.handleJobFailure(jobID, err.Error())

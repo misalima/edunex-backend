@@ -104,8 +104,8 @@ func (m *mockLessonPlanAnalysisLoader) GetAnalysisByLessonPlanID(ctx context.Con
 
 type mockAnalysisJobLoader struct {
 	upsertFn      func(ctx context.Context, lessonPlanID uuid.UUID) (uuid.UUID, error)
-	fetchFn       func(ctx context.Context) (*domain.AnalysisJob, error)
-	fetchByIDFn   func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error)
+	fetchFn       func(ctx context.Context, maxAttempts int) (*domain.AnalysisJob, error)
+	fetchByIDFn   func(ctx context.Context, jobID uuid.UUID, maxAttempts int) (*domain.AnalysisJob, error)
 	markDoneFn    func(ctx context.Context, jobID uuid.UUID) error
 	markFailedFn  func(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error
 	getJobByLPFn  func(ctx context.Context, lessonPlanID uuid.UUID) (*domain.AnalysisJob, error)
@@ -122,16 +122,16 @@ func (m *mockAnalysisJobLoader) UpsertAnalysisJob(ctx context.Context, lessonPla
 	return uuid.New(), nil
 }
 
-func (m *mockAnalysisJobLoader) FetchPendingJob(ctx context.Context) (*domain.AnalysisJob, error) {
+func (m *mockAnalysisJobLoader) FetchPendingJob(ctx context.Context, maxAttempts int) (*domain.AnalysisJob, error) {
 	if m.fetchFn != nil {
-		return m.fetchFn(ctx)
+		return m.fetchFn(ctx, maxAttempts)
 	}
 	return nil, nil
 }
 
-func (m *mockAnalysisJobLoader) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+func (m *mockAnalysisJobLoader) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID, maxAttempts int) (*domain.AnalysisJob, error) {
 	if m.fetchByIDFn != nil {
-		return m.fetchByIDFn(ctx, jobID)
+		return m.fetchByIDFn(ctx, jobID, maxAttempts)
 	}
 	return nil, nil
 }
@@ -423,7 +423,7 @@ func TestJobManager_WorkerSurvivesJobPanic(t *testing.T) {
 	jobLoader := &mockAnalysisJobLoader{}
 
 	var failCalled, saveCalled int32
-	jobLoader.fetchByIDFn = func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+	jobLoader.fetchByIDFn = func(ctx context.Context, jobID uuid.UUID, maxAttempts int) (*domain.AnalysisJob, error) {
 		lessonPlanID := okLessonPlanID
 		if jobID == panicJobID {
 			lessonPlanID = panicLessonPlanID
@@ -432,7 +432,7 @@ func TestJobManager_WorkerSurvivesJobPanic(t *testing.T) {
 			ID:           jobID,
 			LessonPlanID: lessonPlanID,
 			Status:       "processing",
-			Attempts:     0,
+			Attempts:     1,
 		}, nil
 	}
 	jobLoader.markFailedFn = func(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error {

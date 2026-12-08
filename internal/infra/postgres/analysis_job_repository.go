@@ -58,10 +58,10 @@ func (r *AnalysisJobRepository) UpsertAnalysisJob(ctx context.Context, lessonPla
 	return jobID, nil
 }
 
-// FetchPendingJob fetches a single pending job and atomically marks it as processing
+// FetchPendingJob fetches a single pending job and atomically marks it as processing and increments the attempts.
 // Uses SELECT FOR UPDATE SKIP LOCKED to avoid race conditions
 // Logs are silenced for this query as it runs frequently during polling fallback
-func (r *AnalysisJobRepository) FetchPendingJob(ctx context.Context) (*domain.AnalysisJob, error) {
+func (r *AnalysisJobRepository) FetchPendingJob(ctx context.Context, maxAttempts int) (*domain.AnalysisJob, error) {
 	var job models.AnalysisJobModel
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -71,11 +71,11 @@ func (r *AnalysisJobRepository) FetchPendingJob(ctx context.Context) (*domain.An
 		// Raw query to use SELECT FOR UPDATE SKIP LOCKED
 		if err := txSilent.Raw(`
 			SELECT * FROM analysis_jobs
-			WHERE status = 'pending'
+			WHERE status = 'pending' AND attempts < ?
 			ORDER BY created_at ASC
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
-		`).Scan(&job).Error; err != nil {
+		`, maxAttempts).Scan(&job).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return nil // No pending jobs
 			}
@@ -85,13 +85,27 @@ func (r *AnalysisJobRepository) FetchPendingJob(ctx context.Context) (*domain.An
 		// Mark as processing atomically within the same transaction
 		if job.ID != uuid.Nil {
 			now := time.Now()
-			if err := tx.Model(&job).
+
+			result := tx.Model(&job).
+				Where("attempts < ?", maxAttempts).
 				Updates(map[string]interface{}{
 					"status":     domain.JobProcessing,
 					"started_at": now,
-				}).Error; err != nil {
-				return fmt.Errorf("failed to mark job as processing: %w", err)
+					"attempts":   job.Attempts + 1,
+				})
+
+			if result.Error != nil {
+				return fmt.Errorf("failed to mark job as processing: %w", result.Error)
 			}
+
+			if result.RowsAffected == 0 {
+				job = models.AnalysisJobModel{}
+				return nil // Job not found or attempts >= max attempts
+			}
+
+			job.Status = string(domain.JobProcessing)
+			job.StartedAt = &now
+			job.Attempts++
 		}
 
 		return nil
@@ -108,18 +122,18 @@ func (r *AnalysisJobRepository) FetchPendingJob(ctx context.Context) (*domain.An
 	return job.ToDomain(), nil
 }
 
-// FetchPendingJobByID fetches a specific pending job by ID and atomically marks it as processing.
+// FetchPendingJobByID fetches a specific pending job by ID and atomically marks it as processing and increments the attempts.
 // Returns nil if the job is not in pending status (already claimed by another worker).
-func (r *AnalysisJobRepository) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+func (r *AnalysisJobRepository) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID, maxAttempts int) (*domain.AnalysisJob, error) {
 	var job models.AnalysisJobModel
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Fetch specific job with lock if pending
 		if err := tx.Raw(`
 			SELECT * FROM analysis_jobs
-			WHERE id = ? AND status = 'pending'
+			WHERE id = ? AND status = 'pending' AND attempts < ?
 			FOR UPDATE SKIP LOCKED
-		`, jobID).Scan(&job).Error; err != nil {
+		`, jobID, maxAttempts).Scan(&job).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return nil // Job not found or not pending
 			}
@@ -129,13 +143,26 @@ func (r *AnalysisJobRepository) FetchPendingJobByID(ctx context.Context, jobID u
 		// Mark as processing atomically within the same transaction
 		if job.ID != uuid.Nil {
 			now := time.Now()
-			if err := tx.Model(&job).
+			result := tx.Model(&job).
+				Where("attempts < ?", maxAttempts).
 				Updates(map[string]interface{}{
 					"status":     domain.JobProcessing,
 					"started_at": now,
-				}).Error; err != nil {
-				return fmt.Errorf("failed to mark job as processing: %w", err)
+					"attempts":   job.Attempts + 1,
+				})
+
+			if result.Error != nil {
+				return fmt.Errorf("failed to mark job as processing: %w", result.Error)
 			}
+
+			if result.RowsAffected == 0 {
+				job = models.AnalysisJobModel{}
+				return nil // Job not found or attempts >= max attempts
+			}
+
+			job.Status = string(domain.JobProcessing)
+			job.StartedAt = &now
+			job.Attempts++
 		}
 
 		return nil
@@ -170,7 +197,7 @@ func (r *AnalysisJobRepository) MarkJobDone(ctx context.Context, jobID uuid.UUID
 	return nil
 }
 
-// MarkJobFailed marks a job as failed and increments attempt count
+// MarkJobFailed marks a job as failed and sets the error message.
 func (r *AnalysisJobRepository) MarkJobFailed(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error {
 	var job models.AnalysisJobModel
 
@@ -184,11 +211,10 @@ func (r *AnalysisJobRepository) MarkJobFailed(ctx context.Context, jobID uuid.UU
 		updates := map[string]interface{}{
 			"finished_at":   now,
 			"error_message": errorMsg,
-			"attempts":      job.Attempts + 1,
 		}
 
 		// Decide retry or final failure
-		if job.Attempts+1 >= maxAttempts {
+		if job.Attempts == maxAttempts {
 			updates["status"] = domain.JobFailed
 		} else {
 			updates["status"] = domain.JobPending

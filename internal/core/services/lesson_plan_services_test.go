@@ -97,10 +97,10 @@ type memJobs struct {
 func (m *memJobs) UpsertAnalysisJob(ctx context.Context, lessonPlanID uuid.UUID) (uuid.UUID, error) {
 	return uuid.Nil, nil
 }
-func (m *memJobs) FetchPendingJob(ctx context.Context) (*domain.AnalysisJob, error) {
+func (m *memJobs) FetchPendingJob(ctx context.Context, maxAttempts int) (*domain.AnalysisJob, error) {
 	return nil, nil
 }
-func (m *memJobs) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error) {
+func (m *memJobs) FetchPendingJobByID(ctx context.Context, jobID uuid.UUID, maxAttempts int) (*domain.AnalysisJob, error) {
 	return nil, nil
 }
 func (m *memJobs) MarkJobDone(ctx context.Context, jobID uuid.UUID) error { return nil }
