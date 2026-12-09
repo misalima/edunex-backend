@@ -7,7 +7,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/misalima/edunex-backend/internal/core/interfaces/primary"
@@ -112,9 +111,13 @@ func (s *LessonPlanService) CreateLessonPlan(ctx context.Context, lp *domain.Les
 		lp.Status = "pending"
 	}
 
-	id, err := s.repo.InsertLessonPlan(ctx, lp)
+	id, err := s.repo.CreateLessonPlanWithAnalysisJob(ctx, lp)
 	if err != nil {
-		logger.Log.Error("db insert failed, attempting cleanup", zap.Error(err), zap.String("object_path", objectPath), zap.String("user_id", lp.UserID.String()))
+		logger.Log.Error("db create failed, attempting storage cleanup",
+			zap.Error(err),
+			zap.String("object_path", objectPath),
+			zap.String("user_id", lp.UserID.String()),
+		)
 		if derr := s.storage.Delete(ctx, objectPath); derr != nil {
 			logger.Log.Error("cleanup delete failed", zap.Error(derr), zap.String("object_path", objectPath))
 		}
@@ -127,32 +130,11 @@ func (s *LessonPlanService) CreateLessonPlan(ctx context.Context, lp *domain.Les
 		return nil, err
 	}
 
-	if s.enqueuer != nil {
-		enqueueCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-
-		if jobID, err := s.enqueuer.Enqueue(enqueueCtx, createdLP.ID); err != nil {
-			logger.Log.Error("failed to enqueue lesson plan analysis, performing cleanup",
-				zap.Error(err),
-				zap.String("lesson_plan_id", createdLP.ID.String()))
-			if derr := s.repo.DeleteLessonPlan(ctx, createdLP.ID); derr != nil {
-				logger.Log.Error("cleanup db delete failed", zap.Error(derr), zap.String("lesson_plan_id", createdLP.ID.String()))
-			}
-			if derr := s.storage.Delete(ctx, objectPath); derr != nil {
-				logger.Log.Error("cleanup storage delete failed", zap.Error(derr), zap.String("object_path", objectPath))
-			}
-			return nil, domain_errors.WrapUnexpectedMsg(err, "failed to enqueue analysis job")
-		} else {
-			logger.Log.Info("lesson plan analysis enqueued",
-				zap.String("lesson_plan_id", createdLP.ID.String()),
-				zap.String("job_id", jobID.String()))
-		}
-	} else {
-		logger.Log.Warn("lesson plan analysis enqueuer not configured",
-			zap.String("lesson_plan_id", createdLP.ID.String()))
-	}
-
-	logger.Log.Info("lesson plan created", zap.String("lesson_plan_id", createdLP.ID.String()), zap.String("user_id", createdLP.UserID.String()), zap.String("access_url", uploadedURL))
+	logger.Log.Info("lesson plan created",
+		zap.String("lesson_plan_id", createdLP.ID.String()),
+		zap.String("user_id", createdLP.UserID.String()),
+		zap.String("access_url", uploadedURL),
+	)
 	return createdLP, nil
 }
 

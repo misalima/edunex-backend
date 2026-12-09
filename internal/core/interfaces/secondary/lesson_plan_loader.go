@@ -8,6 +8,7 @@ import (
 )
 
 type LessonPlanLoader interface {
+	CreateLessonPlanWithAnalysisJob(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error)
 	InsertLessonPlan(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error)
 	GetLessonPlanByID(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, error)
 	// ListLessonPlans returns every plan when userID is uuid.Nil, otherwise only that owner's plans.

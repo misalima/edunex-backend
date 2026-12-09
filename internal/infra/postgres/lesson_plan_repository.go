@@ -26,6 +26,71 @@ func NewLessonPlanRepository(db *gorm.DB) *LessonPlanRepository {
 	return &LessonPlanRepository{db: db}
 }
 
+func (r *LessonPlanRepository) CreateLessonPlanWithAnalysisJob(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
+	m := models.FromDomainLessonPlan(lp)
+	if m.ID == uuid.Nil {
+		m.ID = uuid.New()
+	}
+	logger.Log.Info("creating lesson plan with analysis job",
+		zap.String("lesson_plan_id", m.ID.String()),
+		zap.String("user_id", m.UserID.String()),
+		zap.String("title", m.Title),
+	)
+
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(m).Error; err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "lesson_plans_user_id_fkey" {
+				logger.Log.Info("user not found when creating lesson plan",
+					zap.String("user_id", m.UserID.String()),
+					zap.String("title", m.Title),
+				)
+				return domain_errors.Wrap(
+					domain_errors.ErrUserNotFound.Code,
+					domain_errors.ErrUserNotFound.Message,
+					domain_errors.ErrUserNotFound.HTTPStatus,
+					err,
+				)
+			}
+			logger.Log.Error("failed to create lesson plan",
+				zap.Error(err),
+				zap.String("lesson_plan_id", m.ID.String()),
+				zap.String("user_id", m.UserID.String()),
+				zap.String("title", m.Title),
+			)
+			return domain_errors.WrapUnexpectedMsg(err, "failed to create lesson plan")
+		}
+
+		jobID := uuid.New()
+		if err := tx.Exec(`
+			INSERT INTO analysis_jobs (id, lesson_plan_id, status, attempts, created_at)
+			VALUES (?, ?, ?, 0, now())
+		`, jobID, m.ID, "pending").Error; err != nil {
+			logger.Log.Error("failed to create analysis job",
+				zap.Error(err),
+				zap.String("lesson_plan_id", m.ID.String()),
+			)
+			return domain_errors.WrapUnexpectedMsg(err, "failed to create analysis job")
+		}
+
+		if err := tx.Exec("SELECT pg_notify('analysis_jobs_channel', ?)", jobID.String()).Error; err != nil {
+			logger.Log.Warn("failed to send notification", zap.Error(err), zap.String("job_id", jobID.String()))
+			// Don't fail the transaction — polling will pick the job up.
+		}
+
+		return nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	logger.Log.Info("lesson plan created with analysis job",
+		zap.String("lesson_plan_id", m.ID.String()),
+		zap.String("user_id", m.UserID.String()),
+	)
+	return m.ID, nil
+}
+
 func (r *LessonPlanRepository) InsertLessonPlan(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
 	m := models.FromDomainLessonPlan(lp)
 	if m.ID == uuid.Nil {

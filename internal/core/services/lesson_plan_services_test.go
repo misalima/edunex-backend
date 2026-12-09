@@ -16,9 +16,23 @@ import (
 )
 
 type memPlans struct {
-	items    map[uuid.UUID]*domain.LessonPlan
-	listUser uuid.UUID
-	deleted  []uuid.UUID
+	items     map[uuid.UUID]*domain.LessonPlan
+	listUser  uuid.UUID
+	deleted   []uuid.UUID
+	createErr error
+	withJob   []uuid.UUID
+}
+
+func (m *memPlans) CreateLessonPlanWithAnalysisJob(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
+	if m.createErr != nil {
+		return uuid.Nil, m.createErr
+	}
+	id, err := m.InsertLessonPlan(ctx, lp)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	m.withJob = append(m.withJob, id)
+	return id, nil
 }
 
 func (m *memPlans) InsertLessonPlan(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
@@ -171,7 +185,7 @@ func statusOf(err error) int {
 	return 0
 }
 
-func TestCreateLessonPlanEnqueuesAndRollsBack(t *testing.T) {
+func TestCreateLessonPlanWithAnalysisJobAndStorageCleanup(t *testing.T) {
 	owner := uuid.New()
 	plans := &memPlans{}
 	store := &memStore{}
@@ -185,11 +199,14 @@ func TestCreateLessonPlanEnqueuesAndRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(queue.ids) != 1 || queue.ids[0] != created.ID {
-		t.Fatalf("enqueue = %v, want %s", queue.ids, created.ID)
+	if len(plans.withJob) != 1 || plans.withJob[0] != created.ID {
+		t.Fatalf("withJob = %v, want %s", plans.withJob, created.ID)
+	}
+	if len(queue.ids) != 0 {
+		t.Fatalf("enqueue should not run on create, got %v", queue.ids)
 	}
 
-	queue.err = errors.New("queue down")
+	plans.createErr = domain_errors.NewUnexpectedMsg("db down")
 	_, err = svc.CreateLessonPlan(context.Background(), &domain.LessonPlan{
 		UserID: owner,
 		Title:  "Falhou",
@@ -197,8 +214,11 @@ func TestCreateLessonPlanEnqueuesAndRollsBack(t *testing.T) {
 	if statusOf(err) != http.StatusInternalServerError {
 		t.Fatalf("status = %d, err = %v", statusOf(err), err)
 	}
-	if len(plans.deleted) != 1 || len(store.deleted) != 1 {
-		t.Fatalf("deleted plans %v storage %v", plans.deleted, store.deleted)
+	if len(plans.deleted) != 0 {
+		t.Fatalf("plan delete compensatory should not run, got %v", plans.deleted)
+	}
+	if len(store.deleted) != 1 {
+		t.Fatalf("storage cleanup = %v, want 1", store.deleted)
 	}
 }
 

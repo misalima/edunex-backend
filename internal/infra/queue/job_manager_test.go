@@ -60,6 +60,10 @@ type mockLessonPlanLoader struct {
 	getByIDFn func(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, error)
 }
 
+func (m *mockLessonPlanLoader) CreateLessonPlanWithAnalysisJob(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
+
 func (m *mockLessonPlanLoader) InsertLessonPlan(ctx context.Context, lp *domain.LessonPlan) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
