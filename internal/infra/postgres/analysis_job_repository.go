@@ -9,6 +9,7 @@ import (
 	"github.com/misalima/edunex-backend/internal/core/domain"
 	"github.com/misalima/edunex-backend/internal/infra/postgres/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -21,6 +22,7 @@ type AnalysisJobRepository struct {
 func NewAnalysisJobRepository(db *gorm.DB) *AnalysisJobRepository {
 	return &AnalysisJobRepository{db: db}
 }
+
 // UpsertAnalysisJob inserts or updates an analysis job using ON CONFLICT
 // Returns the job ID and error
 func (r *AnalysisJobRepository) UpsertAnalysisJob(ctx context.Context, lessonPlanID uuid.UUID) (uuid.UUID, error) {
@@ -247,24 +249,47 @@ func (r *AnalysisJobRepository) GetJobByLessonPlanID(ctx context.Context, lesson
 	return job.ToDomain(), nil
 }
 
-// CleanupStaleProcessingJobs marks processing jobs that haven't been updated as pending (recovery from crashes).
-// Returns the number of jobs reclaimed.
-func (r *AnalysisJobRepository) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error) {
+// CleanupStaleProcessingJobs recovers stale processing jobs.
+// Jobs with attempts < maxAttempts go back to pending (reclaimed count).
+// Jobs with attempts >= maxAttempts are marked failed; their lesson_plan_ids are returned for notify.
+func (r *AnalysisJobRepository) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error) {
 	staleBefore := time.Now().Add(-staleThreshold)
+	rowsAffected := int64(0)
+	failedJobs := []models.AnalysisJobModel{}
+	failedLessonPlanIDs := []uuid.UUID{}
 
-	result := r.db.WithContext(ctx).
-		Model(&models.AnalysisJobModel{}).
-		Where("status = ? AND started_at < ?", domain.JobProcessing, staleBefore).
-		Updates(map[string]interface{}{
-			"status":     domain.JobPending,
-			"started_at": nil,
-		})
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 
-	if result.Error != nil {
-		return 0, fmt.Errorf("failed to cleanup stale jobs: %w", result.Error)
+		result := tx.Model(&models.AnalysisJobModel{}).
+			Where("status = ? AND started_at < ? AND attempts < ?", domain.JobProcessing, staleBefore, maxAttempts).
+			Updates(map[string]interface{}{
+				"status":     domain.JobPending,
+				"started_at": nil,
+			})
+		if result.Error != nil {
+			return fmt.Errorf("failed to cleanup stale jobs: %w", result.Error)
+		}
+		rowsAffected += result.RowsAffected
+		failedResult := tx.Model(&failedJobs).
+			Clauses(clause.Returning{Columns: []clause.Column{{Name: "lesson_plan_id"}}}).
+			Where("status = ? AND started_at < ? AND attempts >= ?", domain.JobProcessing, staleBefore, maxAttempts).
+			Updates(map[string]interface{}{
+				"status":        domain.JobFailed,
+				"finished_at":   time.Now(),
+				"error_message": "Abandoned job after max attempts",
+			})
+
+		if failedResult.Error != nil {
+			return fmt.Errorf("failed to mark failed jobs: %w", failedResult.Error)
+		}
+		for _, job := range failedJobs {
+			failedLessonPlanIDs = append(failedLessonPlanIDs, job.LessonPlanID)
+		}
+		return nil
+	}); err != nil {
+		return 0, nil, err
 	}
-
-	return result.RowsAffected, nil
+	return rowsAffected, failedLessonPlanIDs, nil
 }
 
 // GetJobStatistics returns job statistics

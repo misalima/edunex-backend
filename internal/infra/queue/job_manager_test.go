@@ -113,7 +113,7 @@ type mockAnalysisJobLoader struct {
 	markDoneFn    func(ctx context.Context, jobID uuid.UUID) error
 	markFailedFn  func(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error
 	getJobByLPFn  func(ctx context.Context, lessonPlanID uuid.UUID) (*domain.AnalysisJob, error)
-	cleanupFn     func(ctx context.Context, staleThreshold time.Duration) (int64, error)
+	cleanupFn     func(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error)
 	getStatsFn    func(ctx context.Context) (map[string]int64, error)
 	saveAndDoneFn func(ctx context.Context, analysis *domain.LessonPlanAnalysis, jobID uuid.UUID) error
 	getJobByIDFn  func(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error)
@@ -161,11 +161,11 @@ func (m *mockAnalysisJobLoader) GetJobByLessonPlanID(ctx context.Context, lesson
 	return nil, nil
 }
 
-func (m *mockAnalysisJobLoader) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error) {
+func (m *mockAnalysisJobLoader) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error) {
 	if m.cleanupFn != nil {
-		return m.cleanupFn(ctx, staleThreshold)
+		return m.cleanupFn(ctx, staleThreshold, maxAttempts)
 	}
-	return 0, nil
+	return 0, nil, nil
 }
 
 func (m *mockAnalysisJobLoader) GetJobStatistics(ctx context.Context) (map[string]int64, error) {
@@ -537,9 +537,9 @@ func TestJobManager_StartStopLifecycle(t *testing.T) {
 	}
 
 	var cleanupCalled int32
-	jobLoader.cleanupFn = func(ctx context.Context, staleThreshold time.Duration) (int64, error) {
+	jobLoader.cleanupFn = func(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error) {
 		atomic.StoreInt32(&cleanupCalled, 1)
-		return 0, nil
+		return 0, nil, nil
 	}
 
 	jm := NewJobManager(nil, "", config, ai, ext, lpLoader, analysisLoader, jobLoader)
@@ -569,5 +569,54 @@ func TestJobManager_StartStopLifecycle(t *testing.T) {
 
 	if atomic.LoadInt32(&cleanupCalled) != 1 {
 		t.Error("expected CleanupStaleProcessingJobs to be called during startup")
+	}
+}
+
+func TestJobManager_StartNotifiesAbandonedStaleJobs(t *testing.T) {
+	userID := uuid.New()
+	planID := uuid.New()
+
+	lpLoader := &mockLessonPlanLoader{
+		getByIDFn: func(ctx context.Context, id uuid.UUID) (*domain.LessonPlan, error) {
+			return &domain.LessonPlan{ID: planID, UserID: userID, Title: "Abandoned", FilePath: "a.pdf"}, nil
+		},
+	}
+	jobLoader := &mockAnalysisJobLoader{}
+	jobLoader.cleanupFn = func(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error) {
+		if maxAttempts != 3 {
+			t.Fatalf("maxAttempts = %d, want 3", maxAttempts)
+		}
+		return 1, []uuid.UUID{planID}, nil
+	}
+
+	config := &JobManagerConfig{
+		WorkerCount:    1,
+		MaxAttempts:    3,
+		PollInterval:   time.Hour,
+		ReaperInterval: time.Hour,
+		StaleThreshold: 30 * time.Minute,
+	}
+	jm := NewJobManager(nil, "", config, &mockAIProvider{}, &mockDataExtractor{}, lpLoader, &mockLessonPlanAnalysisLoader{}, jobLoader)
+
+	var gotUserID, gotPlanID uuid.UUID
+	var gotStatus string
+	var notified int32
+	jm.SetStatusUpdateCallback(func(uid, lessonPlanID uuid.UUID, status string) {
+		gotUserID = uid
+		gotPlanID = lessonPlanID
+		gotStatus = status
+		atomic.AddInt32(&notified, 1)
+	})
+
+	if err := jm.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer jm.Stop()
+
+	if atomic.LoadInt32(&notified) != 1 {
+		t.Fatalf("notified = %d, want 1", notified)
+	}
+	if gotUserID != userID || gotPlanID != planID || gotStatus != "failed" {
+		t.Fatalf("notify = (%s, %s, %q), want (%s, %s, failed)", gotUserID, gotPlanID, gotStatus, userID, planID)
 	}
 }

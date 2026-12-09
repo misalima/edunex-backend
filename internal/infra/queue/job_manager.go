@@ -18,11 +18,11 @@ import (
 
 // JobManagerConfig holds configuration for the job manager
 type JobManagerConfig struct {
-	WorkerCount      int
-	MaxAttempts      int
-	PollInterval     time.Duration
-	StaleThreshold   time.Duration
-	ReaperInterval   time.Duration
+	WorkerCount    int
+	MaxAttempts    int
+	PollInterval   time.Duration
+	StaleThreshold time.Duration
+	ReaperInterval time.Duration
 }
 
 // DefaultJobManagerConfig returns a sensible default configuration
@@ -136,11 +136,20 @@ func (jm *JobManager) Start() error {
 	}
 
 	// Cleanup stale jobs left from previous instance
-	if n, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold); err != nil {
+	reclaimed, abandonedLessonPlanIDs, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold, jm.config.MaxAttempts)
+	if err != nil {
 		logger.Log.Error("failed to cleanup stale jobs", zap.Error(err))
 		// Don't fail startup for this
-	} else if n > 0 {
-		logger.Log.Info("stale jobs cleaned up on startup", zap.Int64("count", n))
+	} else {
+		if reclaimed > 0 {
+			logger.Log.Info("stale jobs reclaimed on startup", zap.Int64("count", reclaimed))
+		}
+		if len(abandonedLessonPlanIDs) > 0 {
+			logger.Log.Info("stale jobs abandoned on startup", zap.Int("count", len(abandonedLessonPlanIDs)))
+		}
+	}
+	for _, lessonPlanID := range abandonedLessonPlanIDs {
+		jm.notifyStatus(lessonPlanID, "failed")
 	}
 
 	// Start worker pool
@@ -365,12 +374,7 @@ func (jm *JobManager) processJobWithData(job *domain.AnalysisJob, workerID int) 
 	}
 
 	// Trigger broadcast to websocket that analysis is active in a worker
-	jm.mu.RLock()
-	cb := jm.onStatusUpdate
-	jm.mu.RUnlock()
-	if cb != nil {
-		cb(lessonPlan.UserID, job.LessonPlanID, "processing")
-	}
+	jm.notifyUser(lessonPlan.UserID, job.LessonPlanID, "processing")
 
 	// Extract content from file
 	content, err := jm.extractors.ExtractFromStorage(jm.ctx, lessonPlan.FilePath)
@@ -408,12 +412,7 @@ func (jm *JobManager) processJobWithData(job *domain.AnalysisJob, workerID int) 
 	}
 
 	// Trigger broadcast that analysis finished successfully
-	jm.mu.RLock()
-	cb = jm.onStatusUpdate
-	jm.mu.RUnlock()
-	if cb != nil {
-		cb(lessonPlan.UserID, job.LessonPlanID, "done")
-	}
+	jm.notifyUser(lessonPlan.UserID, job.LessonPlanID, "done")
 
 	jm.metrics.SuccessfulJobs.Add(1)
 	jm.metrics.ProcessedJobs.Add(1)
@@ -437,20 +436,7 @@ func (jm *JobManager) handleJobFailure(jobID uuid.UUID, errorMsg string) {
 
 	// Fetch job to get lessonPlanID and check owner user for websocket notify
 	if job, err := jm.analysisJobRepo.GetJobByID(jm.ctx, jobID); err == nil && job != nil {
-		if lp, err := jm.lessonPlanRepo.GetLessonPlanByID(jm.ctx, job.LessonPlanID); err == nil && lp != nil {
-			jm.mu.RLock()
-			cb := jm.onStatusUpdate
-			jm.mu.RUnlock()
-			if cb != nil {
-				// Max attempts reached: report a terminal "failed".
-				// Otherwise stay "pending" and wait for a retry.
-				status := "failed"
-				if job.Attempts < jm.config.MaxAttempts {
-					status = "pending"
-				}
-				cb(lp.UserID, lp.ID, status)
-			}
-		}
+		jm.notifyStatus(job.LessonPlanID, string(job.Status))
 	}
 }
 
@@ -488,6 +474,29 @@ func (jm *JobManager) pollFallback() {
 	}
 }
 
+func (jm *JobManager) notifyStatus(lessonPlanID uuid.UUID, status string) {
+	jm.mu.RLock()
+	cb := jm.onStatusUpdate
+	jm.mu.RUnlock()
+	if cb != nil {
+		lp, err := jm.lessonPlanRepo.GetLessonPlanByID(jm.ctx, lessonPlanID)
+		if err != nil || lp == nil {
+			logger.Log.Error("failed to load lesson plan for notify", zap.Error(err), zap.String("lesson_plan_id", lessonPlanID.String()))
+			return
+		}
+		cb(lp.UserID, lp.ID, status)
+	}
+}
+
+func (jm *JobManager) notifyUser(userID, lessonPlanID uuid.UUID, status string) {
+	jm.mu.RLock()
+	cb := jm.onStatusUpdate
+	jm.mu.RUnlock()
+	if cb != nil {
+		cb(userID, lessonPlanID, status)
+	}
+}
+
 func (jm *JobManager) staleReaper() {
 	defer jm.workerWg.Done()
 
@@ -500,11 +509,19 @@ func (jm *JobManager) staleReaper() {
 			return
 
 		case <-jm.reaperTicker.C:
-			n, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold)
+			reclaimed, abandonedLessonPlanIDs, err := jm.analysisJobRepo.CleanupStaleProcessingJobs(jm.ctx, jm.config.StaleThreshold, jm.config.MaxAttempts)
 			if err != nil {
 				logger.Log.Error("failed to cleanup stale jobs", zap.Error(err))
-			} else if n > 0 {
-				logger.Log.Debug("stale jobs cleaned up", zap.Int64("count", n))
+			} else {
+				if reclaimed > 0 {
+					logger.Log.Debug("stale jobs reclaimed", zap.Int64("count", reclaimed))
+				}
+				if len(abandonedLessonPlanIDs) > 0 {
+					logger.Log.Debug("stale jobs abandoned", zap.Int("count", len(abandonedLessonPlanIDs)))
+				}
+			}
+			for _, lessonPlanID := range abandonedLessonPlanIDs {
+				jm.notifyStatus(lessonPlanID, "failed")
 			}
 		}
 	}

@@ -127,8 +127,8 @@ func (m *memJobs) GetJobByLessonPlanID(ctx context.Context, lessonPlanID uuid.UU
 	}
 	return m.byPlan[lessonPlanID], nil
 }
-func (m *memJobs) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error) {
-	return 0, nil
+func (m *memJobs) CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error) {
+	return 0, nil, nil
 }
 func (m *memJobs) GetJobStatistics(ctx context.Context) (map[string]int64, error) {
 	return nil, nil

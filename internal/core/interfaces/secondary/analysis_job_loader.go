@@ -16,7 +16,7 @@ type AnalysisJobLoader interface {
 	MarkJobDone(ctx context.Context, jobID uuid.UUID) error
 	MarkJobFailed(ctx context.Context, jobID uuid.UUID, errorMsg string, maxAttempts int) error
 	GetJobByLessonPlanID(ctx context.Context, lessonPlanID uuid.UUID) (*domain.AnalysisJob, error)
-	CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration) (int64, error)
+	CleanupStaleProcessingJobs(ctx context.Context, staleThreshold time.Duration, maxAttempts int) (int64, []uuid.UUID, error)
 	GetJobStatistics(ctx context.Context) (map[string]int64, error)
 	SaveAnalysisAndMarkDone(ctx context.Context, analysis *domain.LessonPlanAnalysis, jobID uuid.UUID) error
 	GetJobByID(ctx context.Context, jobID uuid.UUID) (*domain.AnalysisJob, error)
